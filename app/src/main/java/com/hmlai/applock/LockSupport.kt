@@ -15,13 +15,18 @@ object LockSupport {
 
     fun isSupported(context: Context, method: LockMethod): Boolean = when (method) {
         LockMethod.PIN, LockMethod.PASSWORD, LockMethod.PATTERN -> true
-        LockMethod.FINGERPRINT -> hasEnrolledBiometric(context)
+        LockMethod.FINGERPRINT -> hasBiometricHardware(context)
         LockMethod.FACE, LockMethod.EYE -> hasFrontCamera(context)
         LockMethod.VOICE -> hasMicrophone(context)
     }
 
     fun supportedMethods(context: Context): List<LockMethod> =
         LockMethod.entries.filter { isSupported(context, it) }
+
+    /** Supported AND ready to authenticate (fingerprint must be enrolled in Android). */
+    fun isUsable(context: Context, method: LockMethod): Boolean =
+        isSupported(context, method) &&
+            (method != LockMethod.FINGERPRINT || hasEnrolledBiometric(context))
 
     fun hasBiometricHardware(context: Context): Boolean {
         val result = BiometricManager.from(context).canAuthenticate(

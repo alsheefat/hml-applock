@@ -8,7 +8,7 @@ Lightweight, fully-offline Android app locker with a GenZ neon-glass UI, built f
 - PIN, Password, Pattern (salted SHA-256 stored locally)
 - Offline Face Lock, Eye Lock (blink liveness), Voice Lock (on-device acoustic voiceprint)
 
-Any enabled lock unlocks the protected app.
+Only methods supported by the device are shown. Any enabled lock unlocks the protected app, and once a lock is active **HML Applock itself is locked with that same lock**.
 
 ## Protection
 
@@ -16,10 +16,18 @@ Any enabled lock unlocks the protected app.
 - Anti-uninstall guard (Accessibility screen guard + Device Admin)
 - Recents/close-tab privacy shield and `FLAG_SECURE` lock screen
 - Auto re-lock on screen off, boot/restart watchdog
-- Customizable launcher logo (HML Classic + cyber/glass and stealth disguises)
+
+## App screens
+
+- **Main** — unlock methods and a searchable list of apps to protect
+- **Settings** — a separate section for permissions, security shields, launcher logo/disguise and updates
+
+All emoji were replaced with vector icons. Permissions are simplified: runtime permissions (notifications) pop up directly, and special access opens Android settings one guided step at a time.
+
+## Updates
+
+Updates behave like HML Agent: a dialog pops up whenever a newer GitHub Release exists. The app downloads the APK and hands it to Android's PackageInstaller while preserving your settings and locks.
 
 ## Build & release
 
 Every push to GitHub runs `.github/workflows/build-debug.yml` in **this repo** to build `app-debug.apk`, upload it as an artifact, and publish it as `hml-applock.apk` on a GitHub Release (`build-<run>`); the app checks that release for in-app updates.
-
-Stage 1 is intentionally dependency-light (AndroidX + Biometric + Material + OkHttp + org.json) so it stays fast on entry-level phones.

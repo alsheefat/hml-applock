@@ -95,12 +95,12 @@ object LockVault {
     fun getEnabledMethods(context: Context): List<LockMethod> {
         val saved = prefs(context).getStringSet(KEY_ENABLED_METHODS, emptySet()).orEmpty()
         return LockMethod.entries.filter {
-            it.id in saved && isMethodEnrolled(context, it) && LockSupport.isSupported(context, it)
+            it.id in saved && isMethodEnrolled(context, it) && LockSupport.isUsable(context, it)
         }
     }
 
     fun getConfiguredMethods(context: Context): List<LockMethod> =
-        LockMethod.entries.filter { isMethodEnrolled(context, it) && LockSupport.isSupported(context, it) }
+        LockMethod.entries.filter { isMethodEnrolled(context, it) && LockSupport.isUsable(context, it) }
 
     fun isMethodEnrolled(context: Context, method: LockMethod): Boolean {
         val p = prefs(context)
