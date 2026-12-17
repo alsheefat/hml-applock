@@ -28,6 +28,14 @@ All emoji were replaced with vector icons. Permissions are simplified: runtime p
 
 Updates behave like HML Agent: a dialog pops up whenever a newer GitHub Release exists. The app downloads the APK and hands it to Android's PackageInstaller while preserving your settings and locks.
 
+## Install
+
+Download **`hml-applock.apk`** from the latest release, not the repository **Download ZIP** source archive:
+
+https://github.com/alsheefat/hml-applock/releases/latest/download/hml-applock.apk
+
+Tap the APK to install it. Do not try to extract it—an APK is a zip-based package, and extracting it will fail or produce no installer.
+
 ## Build & release
 
 Every push to GitHub runs `.github/workflows/build-debug.yml` in **this repo** to build `app-debug.apk`, upload it as an artifact, and publish it as `hml-applock.apk` on a GitHub Release (`build-<run>`); the app checks that release for in-app updates.

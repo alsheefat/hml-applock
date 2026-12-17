@@ -1,8 +1,11 @@
 package com.hmlai.applock
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -11,6 +14,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -56,6 +60,27 @@ class ApplockAccessibilityService : AccessibilityService() {
     private var lastPkg = ""
     private var imePackages: Set<String> = emptySet()
 
+    private var recentsActive = false
+    private var recentsLastSeen = 0L
+    private var shieldShownAt = 0L
+    private var shieldShowPending = false
+
+    private val shieldShowRunnable = Runnable {
+        shieldShowPending = false
+        showRecentsShieldNow()
+    }
+    private val shieldHideRunnable = Runnable { hideShieldIfRecentsLeft() }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            recentsActive = false
+            mainHandler.removeCallbacks(shieldShowRunnable)
+            mainHandler.removeCallbacks(shieldHideRunnable)
+            hideRecentsShield()
+        }
+    }
+
     private val installerPackages = setOf(
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
@@ -69,15 +94,38 @@ class ApplockAccessibilityService : AccessibilityService() {
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         refreshImePackages()
+        serviceInfo?.let { info ->
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            serviceInfo = info
+        }
+        try {
+            registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(shieldShowRunnable)
+        mainHandler.removeCallbacks(shieldHideRunnable)
+        try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         hideRecentsShield()
         instance = null
     }
 
     override fun onInterrupt() {}
+
+    /** Show the shield as the recents key is pressed, before the overview cards render. */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_APP_SWITCH || event.keyCode == KeyEvent.KEYCODE_RECENT_APPS)
+        ) {
+            if (LockVault.isHideRecentsEnabled(this) && LockVault.getLockedApps(this).isNotEmpty()) {
+                markRecentsSeen()
+            }
+        }
+        return false
+    }
 
     private fun refreshImePackages() {
         imePackages = try {
@@ -93,24 +141,25 @@ class ApplockAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString().orEmpty()
 
-        // Never lock HML Applock's own lock screen or active IME keyboard
+        // Ignore events from our own overlay; only the lock screen should clear the shield.
         if (pkg == packageName) {
-            hideRecentsShield()
+            if (cls.contains("LockScreenActivity")) {
+                recentsActive = false
+                hideRecentsShield()
+            }
             return
         }
         if (pkg in imePackages) return
 
-        // 1) Recents / Close-Tab Shield
-        if (LockVault.isHideRecentsEnabled(this) &&
+        // 1) Recents / Close-Tab Shield (debounced so it cannot blink away)
+        val inRecents = LockVault.isHideRecentsEnabled(this) &&
             LockVault.getLockedApps(this).isNotEmpty() &&
             isRecentsOverview(pkg, cls)
-        ) {
-            LockVault.clearAllUnlocks()
-            showRecentsShield()
+        if (inRecents) {
+            markRecentsSeen()
             return
-        } else if (pkg != "com.android.systemui") {
-            hideRecentsShield()
         }
+        leaveRecents()
 
         if (!LockVault.isSetupComplete(this)) return
 
@@ -135,14 +184,22 @@ class ApplockAccessibilityService : AccessibilityService() {
 
     private fun isRecentsOverview(pkg: String, cls: String): Boolean {
         val c = cls.lowercase()
-        if (c.contains("recentsactivity") || c.contains("overview") || c.contains("recents")) {
-            return true
-        }
-        if (pkg == "com.android.systemui" && (c.contains("framelayout") || c.contains("view"))) {
+        if (c.contains("recentsactivity") || c.contains("overview") ||
+            c.contains("recents") || c.contains("recentapps")
+        ) return true
+
+        val likelyLauncher = pkg == "com.android.systemui" ||
+            pkg == "com.android.quickstep" ||
+            pkg == "com.miui.home" ||
+            pkg.contains("launcher")
+        if (likelyLauncher && (c.contains("frame") || c.contains("view") ||
+                c.contains("recycler") || c.contains("layout"))
+        ) {
             val root = rootInActiveWindow ?: return false
-            val texts = collectTextSample(root, 40)
+            val texts = collectTextSample(root, 60)
             return texts.any {
-                it.contains("clear all") || it.contains("close all") || it.contains("split screen")
+                it.contains("clear all") || it.contains("close all") ||
+                    it.contains("dismiss") || it.contains("split screen")
             }
         }
         return false
@@ -211,96 +268,139 @@ class ApplockAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun showRecentsShield() {
-        mainHandler.post {
-            if (recentsShieldView != null) return@post
-            val wm = windowManager ?: return@post
-            val density = resources.displayMetrics.density
+    private fun markRecentsSeen() {
+        val now = System.currentTimeMillis()
+        recentsLastSeen = now
+        if (!recentsActive) {
+            recentsActive = true
+            LockVault.clearAllUnlocks()
+        }
+        mainHandler.removeCallbacks(shieldHideRunnable)
+        if (recentsShieldView == null && !shieldShowPending) {
+            shieldShowPending = true
+            mainHandler.removeCallbacks(shieldShowRunnable)
+            mainHandler.postDelayed(shieldShowRunnable, 180L)
+        }
+    }
 
-            val badge = TextView(this).apply {
-                text = "HML APPLOCK PRIVACY SHIELD"
-                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_lock_shield, 0, 0, 0)
-                compoundDrawablePadding = (6 * density).toInt()
-                setTextColor(Color.parseColor("#38BDF8"))
-                textSize = 12f
-                letterSpacing = 0.08f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-            }
-            val title = TextView(this).apply {
-                text = "Locked App Views Hidden"
-                setTextColor(Color.WHITE)
-                textSize = 20f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, (10 * density).toInt(), 0, (6 * density).toInt())
-            }
-            val sub = TextView(this).apply {
-                text = "Close-tab previews & thumbnails are masked so nobody can peek at your protected apps."
-                setTextColor(Color.parseColor("#B8C4D6"))
-                textSize = 13f
-                gravity = Gravity.CENTER
-            }
-            val homeBtn = TextView(this).apply {
-                text = "Go to Home"
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding((22 * density).toInt(), (11 * density).toInt(), (22 * density).toInt(), (11 * density).toInt())
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#248CFF"))
-                    cornerRadius = 999f
-                }
-                setOnClickListener {
-                    hideRecentsShield()
-                    performGlobalAction(GLOBAL_ACTION_HOME)
-                }
-            }
+    private fun leaveRecents() {
+        if (!recentsActive) return
+        recentsActive = false
+        scheduleShieldHide(900L)
+    }
 
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                val pad = (26 * density).toInt()
-                setPadding(pad, pad, pad, pad)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#EB0B101B"))
-                    cornerRadius = 26f * density
-                    setStroke((1.5f * density).toInt(), Color.parseColor("#6673BDFF"))
-                }
-                addView(badge)
-                addView(title)
-                addView(sub)
-                addView(homeBtn, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = (18 * density).toInt() })
-            }
+    private fun scheduleShieldHide(delayMs: Long) {
+        mainHandler.removeCallbacks(shieldHideRunnable)
+        mainHandler.postDelayed(shieldHideRunnable, delayMs)
+    }
 
-            val root = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setBackgroundColor(Color.parseColor("#E805070B"))
-                val pad = (24 * density).toInt()
-                setPadding(pad, pad, pad, pad)
-                addView(card, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ))
-            }
+    private fun hideShieldIfRecentsLeft() {
+        val now = System.currentTimeMillis()
+        if (recentsActive || now - recentsLastSeen < 900L) {
+            scheduleShieldHide(900L)
+            return
+        }
+        if (shieldShownAt > 0L && now - shieldShownAt < 1200L) {
+            scheduleShieldHide(1200L - (now - shieldShownAt))
+            return
+        }
+        hideRecentsShield()
+        shieldShownAt = 0L
+    }
 
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT
-            )
+    private fun showRecentsShieldNow() {
+        shieldShowPending = false
+        if (recentsShieldView != null) return
+        val wm = windowManager ?: return
+        val density = resources.displayMetrics.density
 
-            try {
-                wm.addView(root, params)
-                recentsShieldView = root
-            } catch (_: Exception) {
-                recentsShieldView = null
+        val badge = TextView(this).apply {
+            text = "HML APPLOCK PRIVACY SHIELD"
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_lock_shield, 0, 0, 0)
+            compoundDrawablePadding = (6 * density).toInt()
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 12f
+            letterSpacing = 0.08f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val title = TextView(this).apply {
+            text = "Locked App Views Hidden"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (10 * density).toInt(), 0, (6 * density).toInt())
+        }
+        val sub = TextView(this).apply {
+            text = "Close-tab previews and thumbnails are masked."
+            setTextColor(Color.parseColor("#B8C4D6"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+        }
+        val homeBtn = TextView(this).apply {
+            text = "Go to Home"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((22 * density).toInt(), (11 * density).toInt(), (22 * density).toInt(), (11 * density).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#248CFF"))
+                cornerRadius = 999f
             }
+            setOnClickListener {
+                recentsActive = false
+                shieldShownAt = 0L
+                hideRecentsShield()
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            val pad = (26 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EB0B101B"))
+                cornerRadius = 26f * density
+                setStroke((1.5f * density).toInt(), Color.parseColor("#6673BDFF"))
+            }
+            addView(badge)
+            addView(title)
+            addView(sub)
+            addView(homeBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (18 * density).toInt() })
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#E805070B"))
+            val pad = (24 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+            addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+
+        try {
+            wm.addView(root, params)
+            recentsShieldView = root
+            shieldShownAt = System.currentTimeMillis()
+        } catch (_: Exception) {
+            recentsShieldView = null
         }
     }
 
@@ -308,6 +408,7 @@ class ApplockAccessibilityService : AccessibilityService() {
         mainHandler.post {
             val view = recentsShieldView ?: return@post
             recentsShieldView = null
+            shieldShowPending = false
             try {
                 windowManager?.removeView(view)
             } catch (_: Exception) {
