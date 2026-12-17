@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#000628</color>
+
+    <!-- GenZ Obsidian + Neon Glass Palette -->
+    <color name="bg_void">#05070B</color>
+    <color name="bg_surface">#0C111B</color>
+    <color name="glass_fill">#CC111927</color>
+    <color name="glass_fill_soft">#99162032</color>
+    <color name="glass_stroke">#3378B9FF</color>
+    <color name="glass_stroke_bright">#66A2D2FF</color>
+
+    <color name="accent_blue">#248CFF</color>
+    <color name="accent_cyan">#38BDF8</color>
+    <color name="accent_violet">#8B5CF6</color>
+    <color name="accent_mint">#34D399</color>
+    <color name="accent_rose">#FB7185</color>
+    <color name="accent_amber">#FBBF24</color>
+
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#B8C4D6</color>
+    <color name="text_muted">#74849B</color>
+</resources>

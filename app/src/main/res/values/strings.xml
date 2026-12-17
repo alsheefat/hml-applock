@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HML Applock</string>
+    <string name="disguise_calc">Calculator</string>
+    <string name="disguise_notes">Quick Notes</string>
+    <string name="disguise_clock">World Clock</string>
+    <string name="accessibility_service_desc">Protects your locked apps instantaneously, blocks unauthorized uninstall attempts, and hides locked app previews in Recents / close-tab view. Runs 100% offline on your device.</string>
+    <string name="device_admin_desc">Prevents unauthorized uninstallation of HML Applock without unlocking first.</string>
+</resources>
