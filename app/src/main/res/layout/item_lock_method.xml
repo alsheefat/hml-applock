@@ -8,14 +8,15 @@
     android:orientation="horizontal"
     android:padding="12dp">
 
-    <TextView
+    <ImageView
         android:id="@+id/methodIcon"
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:background="@drawable/glass_card_glow"
-        android:gravity="center"
-        android:text="🔢"
-        android:textSize="20sp" />
+        android:contentDescription="Lock method icon"
+        android:padding="8dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_method_pin" />
 
     <LinearLayout
         android:layout_width="0dp"

@@ -9,14 +9,14 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
-enum class LockMethod(val id: String, val label: String, val iconEmoji: String) {
-    FINGERPRINT("fingerprint", "Fingerprint", "☝️"),
-    PIN("pin", "PIN", "🔢"),
-    PATTERN("pattern", "Pattern", "💠"),
-    PASSWORD("password", "Password", "🔑"),
-    FACE("face", "Face Lock", "🙂"),
-    EYE("eye", "Eye Lock", "👁️"),
-    VOICE("voice", "Voice Lock", "🎙️");
+enum class LockMethod(val id: String, val label: String, val iconRes: Int) {
+    FINGERPRINT("fingerprint", "Fingerprint", R.drawable.ic_logo_fingerprint),
+    PIN("pin", "PIN", R.drawable.ic_method_pin),
+    PATTERN("pattern", "Pattern", R.drawable.ic_method_pattern),
+    PASSWORD("password", "Password", R.drawable.ic_method_password),
+    FACE("face", "Face Lock", R.drawable.ic_method_face),
+    EYE("eye", "Eye Lock", R.drawable.ic_method_eye),
+    VOICE("voice", "Voice Lock", R.drawable.ic_method_voice);
 
     companion object {
         fun fromId(id: String?): LockMethod? = entries.firstOrNull { it.id == id }
@@ -94,11 +94,13 @@ object LockVault {
 
     fun getEnabledMethods(context: Context): List<LockMethod> {
         val saved = prefs(context).getStringSet(KEY_ENABLED_METHODS, emptySet()).orEmpty()
-        return LockMethod.entries.filter { it.id in saved && isMethodEnrolled(context, it) }
+        return LockMethod.entries.filter {
+            it.id in saved && isMethodEnrolled(context, it) && LockSupport.isSupported(context, it)
+        }
     }
 
     fun getConfiguredMethods(context: Context): List<LockMethod> =
-        LockMethod.entries.filter { isMethodEnrolled(context, it) }
+        LockMethod.entries.filter { isMethodEnrolled(context, it) && LockSupport.isSupported(context, it) }
 
     fun isMethodEnrolled(context: Context, method: LockMethod): Boolean {
         val p = prefs(context)

@@ -42,6 +42,11 @@ class EnrollActivity : AppCompatActivity() {
         setContentView(R.layout.activity_enroll)
 
         method = LockMethod.fromId(intent.getStringExtra(EXTRA_METHOD_ID)) ?: LockMethod.PIN
+        if (!LockSupport.isSupported(this, method)) {
+            Toast.makeText(this, "${method.label} is not supported on this device.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         val title = findViewById<TextView>(R.id.enrollTitle)
         val subtitle = findViewById<TextView>(R.id.enrollSubtitle)
         title.text = "Set Up ${method.label}"

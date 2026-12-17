@@ -145,13 +145,14 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <TextView
+            <ImageView
                 android:layout_width="110dp"
                 android:layout_height="110dp"
                 android:background="@drawable/glass_card_glow"
-                android:gravity="center"
-                android:text="🎙️"
-                android:textSize="40sp" />
+                android:contentDescription="Voice enrollment"
+                android:padding="26dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_method_voice" />
 
             <TextView
                 android:id="@+id/enrollVoiceStatus"

@@ -161,7 +161,9 @@ class LockScreenActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         for (m in methods) {
             val chip = TextView(this).apply {
-                text = "${m.iconEmoji} ${m.label}"
+                text = m.label
+                setCompoundDrawablesWithIntrinsicBounds(m.iconRes, 0, 0, 0)
+                compoundDrawablePadding = (6 * density).toInt()
                 textSize = 13f
                 setPadding((14 * density).toInt(), (8 * density).toInt(), (14 * density).toInt(), (8 * density).toInt())
                 tag = m.id

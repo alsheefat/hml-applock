@@ -218,7 +218,9 @@ class ApplockAccessibilityService : AccessibilityService() {
             val density = resources.displayMetrics.density
 
             val badge = TextView(this).apply {
-                text = "🛡️  HML APPLOCK PRIVACY SHIELD"
+                text = "HML APPLOCK PRIVACY SHIELD"
+                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_lock_shield, 0, 0, 0)
+                compoundDrawablePadding = (6 * density).toInt()
                 setTextColor(Color.parseColor("#38BDF8"))
                 textSize = 12f
                 letterSpacing = 0.08f
