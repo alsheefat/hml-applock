@@ -45,7 +45,7 @@ object OfflineVoiceEngine {
             return {}
         }
 
-        @Volatile var cancelled = false
+        var cancelled = false
         Thread {
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
