@@ -95,6 +95,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         recycler = findViewById(R.id.mainRecycler)
+        // The LayoutManager MUST be set before inflating anything with the RecyclerView as its
+        // parent, otherwise RecyclerView throws "no LayoutManager" and the app crashes on launch.
+        recycler.layoutManager = LinearLayoutManager(this)
         val header = layoutInflater.inflate(R.layout.header_main, recycler, false)
 
         statusText = header.findViewById(R.id.statusText)
@@ -104,7 +107,6 @@ class MainActivity : AppCompatActivity() {
         emptyAppsText = header.findViewById(R.id.emptyAppsText)
         searchAppsInput = header.findViewById(R.id.searchAppsInput)
 
-        recycler.layoutManager = LinearLayoutManager(this)
         recycler.adapter = ConcatAdapter(HeaderAdapter(header), appAdapter)
         recycler.setItemViewCacheSize(10)
         (recycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
