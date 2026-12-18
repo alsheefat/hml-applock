@@ -82,6 +82,7 @@ class EnrollActivity : AppCompatActivity() {
             }
             LockMethod.FINGERPRINT -> {
                 LockVault.setMethodEnabled(this, LockMethod.FINGERPRINT, true)
+                GuardCache.invalidate()
                 Toast.makeText(this, "Fingerprint lock enabled", Toast.LENGTH_SHORT).show()
                 finish()
             }
@@ -125,7 +126,12 @@ class EnrollActivity : AppCompatActivity() {
                 Toast.makeText(this, "Entries do not match", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            if (isPin) LockVault.savePin(this, a) else LockVault.savePassword(this, a)
+            if (isPin) {
+                LockVault.savePin(this, a)
+            } else {
+                LockVault.savePassword(this, a)
+            }
+            GuardCache.invalidate()
             if (LockVault.getEnabledMethods(this).size == 1) LockVault.setPrimaryMethod(this, method)
             Toast.makeText(this, "${method.label} saved!", Toast.LENGTH_SHORT).show()
             setResult(RESULT_OK)
@@ -146,7 +152,7 @@ class EnrollActivity : AppCompatActivity() {
                 prompt.text = "Great! Draw the same pattern again to confirm"
                 patternView.reset()
             } else if (firstPattern == code) {
-                LockVault.savePattern(this, code)
+                LockVault.savePattern(this, code); GuardCache.invalidate()
                 if (LockVault.getEnabledMethods(this).size == 1) LockVault.setPrimaryMethod(this, LockMethod.PATTERN)
                 Toast.makeText(this, "Pattern saved!", Toast.LENGTH_SHORT).show()
                 setResult(RESULT_OK)
@@ -180,7 +186,7 @@ class EnrollActivity : AppCompatActivity() {
                 context = this,
                 onStatus = { msg -> status.text = msg },
                 onSuccess = { template ->
-                    LockVault.saveFloatTemplate(this, LockMethod.VOICE, template)
+                    LockVault.saveFloatTemplate(this, LockMethod.VOICE, template); GuardCache.invalidate()
                     Toast.makeText(this, "Voice Lock enrolled offline!", Toast.LENGTH_SHORT).show()
                     setResult(RESULT_OK)
                     finish()
@@ -204,7 +210,7 @@ class EnrollActivity : AppCompatActivity() {
             isEnrollment = true,
             onProgress = { msg -> status.text = msg },
             onSuccess = { template ->
-                LockVault.saveFloatTemplate(this, method, template)
+                LockVault.saveFloatTemplate(this, method, template); GuardCache.invalidate()
                 Toast.makeText(this, "${method.label} enrolled offline!", Toast.LENGTH_SHORT).show()
                 setResult(RESULT_OK)
                 finish()

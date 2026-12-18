@@ -37,33 +37,36 @@ class AppGuardService : Service() {
 
     private val pollRunnable = object : Runnable {
         override fun run() {
-            if (!ApplockAccessibilityService.isRunning() && LockVault.isSetupComplete(this@AppGuardService)) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (pm.isInteractive) {
-                    val top = currentTopPackageUsageStats()
-                    if (top != null && top != packageName && top != lastCheckedPkg) {
-                        lastCheckedPkg = top
-                        if (LockVault.isAppLocked(this@AppGuardService, top) &&
-                            !LockVault.isTemporarilyUnlocked(top)
-                        ) {
-                            val lockIntent = Intent(this@AppGuardService, LockScreenActivity::class.java).apply {
-                                addFlags(
-                                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                                )
-                                putExtra(LockScreenActivity.EXTRA_TARGET_PACKAGE, top)
-                                putExtra(LockScreenActivity.EXTRA_MODE, LockScreenActivity.MODE_APP_LOCK)
-                            }
-                            try {
-                                startActivity(lockIntent)
-                            } catch (_: Exception) {
+            val accessibilityUp = ApplockAccessibilityService.isRunning()
+            if (!accessibilityUp) {
+                val snap = GuardCache.get(this@AppGuardService)
+                if (snap.setupComplete) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (pm.isInteractive) {
+                        val top = currentTopPackageUsageStats()
+                        if (top != null && top != packageName && top != lastCheckedPkg) {
+                            lastCheckedPkg = top
+                            if (top in snap.lockedApps && !LockVault.isTemporarilyUnlocked(top)) {
+                                val lockIntent = Intent(this@AppGuardService, LockScreenActivity::class.java).apply {
+                                    addFlags(
+                                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                            Intent.FLAG_ACTIVITY_NO_ANIMATION
+                                    )
+                                    putExtra(LockScreenActivity.EXTRA_TARGET_PACKAGE, top)
+                                    putExtra(LockScreenActivity.EXTRA_MODE, LockScreenActivity.MODE_APP_LOCK)
+                                }
+                                try {
+                                    startActivity(lockIntent)
+                                } catch (_: Exception) {
+                                }
                             }
                         }
                     }
                 }
             }
-            handler.postDelayed(this, 550L)
+            // When Accessibility is doing the work this loop only needs to notice it going away.
+            handler.postDelayed(this, if (accessibilityUp) 3000L else 550L)
         }
     }
 

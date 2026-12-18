@@ -2,10 +2,15 @@ package com.hmlai.applock
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.LruCache
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -15,66 +20,134 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+internal data class AppRow(
+    val label: String,
+    val packageName: String,
+    val locked: Boolean
+) {
+    val searchKey: String = "${label.lowercase()} ${packageName.lowercase()}"
+}
+
+internal class AppVH(view: View) : RecyclerView.ViewHolder(view) {
+    val icon: ImageView = view.findViewById(R.id.appIcon)
+    val label: TextView = view.findViewById(R.id.appLabel)
+    val pkg: TextView = view.findViewById(R.id.appPackage)
+    val toggle: Switch = view.findViewById(R.id.appLockSwitch)
+}
+
+internal class HeaderVH(view: View) : RecyclerView.ViewHolder(view)
+
+/** Hosts the existing header card layout as the first item of the main list. */
+private class HeaderAdapter(private val header: View) : RecyclerView.Adapter<HeaderVH>() {
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = HeaderVH(header)
+    override fun onBindViewHolder(holder: HeaderVH, position: Int) = Unit
+    override fun getItemCount() = 1
+}
+
+private val APP_DIFF = object : DiffUtil.ItemCallback<AppRow>() {
+    override fun areItemsTheSame(oldItem: AppRow, newItem: AppRow) =
+        oldItem.packageName == newItem.packageName
+
+    override fun areContentsTheSame(oldItem: AppRow, newItem: AppRow) = oldItem == newItem
+}
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var methodListContainer: LinearLayout
-    private lateinit var appListContainer: LinearLayout
     private lateinit var appsProgress: ProgressBar
     private lateinit var appsCountText: TextView
     private lateinit var emptyAppsText: TextView
     private lateinit var searchAppsInput: EditText
+    private lateinit var recycler: RecyclerView
 
-    private val apps = mutableListOf<AppRow>()
+    private val allApps = mutableListOf<AppRow>()
+    private val appAdapter = AppAdapter()
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val filterRunnable = Runnable { applyFilter() }
+
+    // Icons are decoded lazily (only for rows on screen) instead of all at once at startup.
+    private val iconCache = LruCache<String, Drawable>(96)
+    private val iconExecutor: ExecutorService = Executors.newFixedThreadPool(2)
+
     private var returnedFromUnlock = false
+    private var permissionCheckDone = false
+    private var appsLoaded = false
+
+    private val guide = PermissionGuide(this) { refreshAll() }
 
     private val enrollLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         ensureSelfLocked()
         refreshAll()
     }
 
-    data class AppRow(
-        val label: String,
-        val packageName: String,
-        val icon: android.graphics.drawable.Drawable?,
-        var locked: Boolean
-    )
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        statusText = findViewById(R.id.statusText)
-        methodListContainer = findViewById(R.id.methodListContainer)
-        appListContainer = findViewById(R.id.appListContainer)
-        appsProgress = findViewById(R.id.appsProgress)
-        appsCountText = findViewById(R.id.appsCountText)
-        emptyAppsText = findViewById(R.id.emptyAppsText)
-        searchAppsInput = findViewById(R.id.searchAppsInput)
+        recycler = findViewById(R.id.mainRecycler)
+        val header = layoutInflater.inflate(R.layout.header_main, recycler, false)
 
-        findViewById<View>(R.id.btnSettings).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+        statusText = header.findViewById(R.id.statusText)
+        methodListContainer = header.findViewById(R.id.methodListContainer)
+        appsProgress = header.findViewById(R.id.appsProgress)
+        appsCountText = header.findViewById(R.id.appsCountText)
+        emptyAppsText = header.findViewById(R.id.emptyAppsText)
+        searchAppsInput = header.findViewById(R.id.searchAppsInput)
+
+        recycler.layoutManager = LinearLayoutManager(this)
+        recycler.adapter = ConcatAdapter(HeaderAdapter(header), appAdapter)
+        recycler.setItemViewCacheSize(10)
+        (recycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+
+        header.findViewById<View>(R.id.btnSettings).apply {
+            Fx.pressable(this)
+            setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
-        findViewById<View>(R.id.btnLockNow).setOnClickListener { lockNowSelfDemo() }
+        header.findViewById<View>(R.id.btnLockNow).apply {
+            Fx.pressable(this)
+            setOnClickListener { lockNowSelfDemo() }
+        }
 
         searchAppsInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) { renderApps() }
+            override fun afterTextChanged(s: Editable?) {
+                // Debounce so typing stays smooth on slow phones.
+                uiHandler.removeCallbacks(filterRunnable)
+                uiHandler.postDelayed(filterRunnable, 120L)
+            }
         })
 
         buildMethodList()
         loadAppsAsync()
         refreshAll()
-        maybePromptInitialSetup()
+        maybeWelcome()
+
+        // Staggered entrance for the header cards.
+        recycler.post {
+            (header as? ViewGroup)?.let { group ->
+                for (i in 0 until group.childCount) Fx.enter(group.getChildAt(i), 60L * i)
+            }
+        }
 
         AppGuardService.ensureRunning(this)
-        UpdateUi.checkOnStart(this)
     }
 
     override fun onResume() {
         super.onResume()
+        LockSupport.invalidate()
+        GuardCache.invalidate()
+
         // Gate entry on a fresh launch only, not when returning from the unlock screen.
         if (!returnedFromUnlock && LockVault.isSetupComplete(this) &&
             LockVault.isLockSelfEnabled(this) && !LockVault.isTemporarilyUnlocked(packageName)
@@ -87,14 +160,26 @@ class MainActivity : AppCompatActivity() {
             startActivity(i)
         } else {
             returnedFromUnlock = false
+            // First open: walk the user through the permissions instead of hiding them in Settings.
+            if (!permissionCheckDone) {
+                permissionCheckDone = true
+                recycler.post { if (guide.hasMissing()) guide.start() }
+            }
+            guide.onResume()
         }
+        syncAppLockStates()
         refreshAll()
         UpdateUi.checkOnStart(this)
     }
 
-    private fun maybePromptInitialSetup() {
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(filterRunnable)
+        iconExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun maybeWelcome() {
         if (!LockVault.isSetupComplete(this)) {
-            statusText.text = "Set up at least one lock to activate protection."
             Toast.makeText(this, "Welcome to HML Applock — set up a lock method first.", Toast.LENGTH_LONG).show()
         }
     }
@@ -108,7 +193,6 @@ class MainActivity : AppCompatActivity() {
             else -> "Protected | ${enabled.size} active lock${if (enabled.size > 1) "s" else ""} | ${LockVault.getLockedApps(this).size} apps locked"
         }
         refreshMethodRows()
-        syncAppLockStates()
         refreshAppsCount()
     }
 
@@ -127,8 +211,14 @@ class MainActivity : AppCompatActivity() {
             row.findViewById<ImageView>(R.id.methodIcon).setImageResource(method.iconRes)
             row.findViewById<TextView>(R.id.methodName).text = method.label
 
-            row.findViewById<View>(R.id.btnSetupMethod).setOnClickListener { onSetupMethod(method) }
-            row.findViewById<View>(R.id.btnToggleMethod).setOnClickListener { onToggleMethod(method) }
+            row.findViewById<View>(R.id.btnSetupMethod).apply {
+                Fx.pressable(this)
+                setOnClickListener { onSetupMethod(method) }
+            }
+            row.findViewById<View>(R.id.btnToggleMethod).apply {
+                Fx.pressable(this)
+                setOnClickListener { onToggleMethod(method) }
+            }
             row.findViewById<View>(R.id.methodRowRoot).setOnClickListener { onSetupMethod(method) }
 
             val lp = LinearLayout.LayoutParams(
@@ -228,6 +318,7 @@ class MainActivity : AppCompatActivity() {
         val hasLock = LockVault.getEnabledMethods(this).isNotEmpty()
         LockVault.setLockSelfEnabled(this, hasLock)
         LockVault.setAppLocked(this, packageName, hasLock)
+        GuardCache.invalidate()
     }
 
     // --------------------------------------------------------- Apps
@@ -244,67 +335,96 @@ class MainActivity : AppCompatActivity() {
                     val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
                     if (pkg == packageName) return@mapNotNull null
                     val label = ri.loadLabel(pm)?.toString() ?: pkg
-                    val icon = try { ri.loadIcon(pm) } catch (_: Exception) { null }
-                    AppRow(label, pkg, icon, pkg in locked)
+                    AppRow(label, pkg, pkg in locked)
                 }
                 .distinctBy { it.packageName }
                 .sortedWith(compareBy({ !it.locked }, { it.label.lowercase() }))
 
             runOnUiThread {
-                apps.clear()
-                apps.addAll(rows)
-                renderApps()
+                if (isDestroyed) return@runOnUiThread
+                allApps.clear()
+                allApps.addAll(rows)
+                appsLoaded = true
                 appsProgress.visibility = View.GONE
+                applyFilter()
                 refreshAppsCount()
             }
         }.start()
     }
 
+    /** Keeps rows in sync if lock state changed elsewhere. Order stays stable (no jumping rows). */
     private fun syncAppLockStates() {
+        if (!appsLoaded) return
         val locked = LockVault.getLockedApps(this)
         var changed = false
-        for (row in apps) {
+        for (i in allApps.indices) {
+            val row = allApps[i]
             val should = row.packageName in locked
             if (row.locked != should) {
-                row.locked = should
+                allApps[i] = row.copy(locked = should)
                 changed = true
             }
         }
-        if (changed) {
-            apps.sortWith(compareBy({ !it.locked }, { it.label.lowercase() }))
-            renderApps()
+        if (changed) applyFilter()
+    }
+
+    private fun applyFilter() {
+        val query = searchAppsInput.text.toString().trim().lowercase()
+        val visible = if (query.isEmpty()) allApps.toList() else allApps.filter { it.searchKey.contains(query) }
+        emptyAppsText.visibility = if (visible.isEmpty() && allApps.isNotEmpty()) View.VISIBLE else View.GONE
+        appAdapter.submitList(visible)
+    }
+
+    private fun onAppToggled(pkg: String, checked: Boolean) {
+        val i = allApps.indexOfFirst { it.packageName == pkg }
+        if (i >= 0) allApps[i] = allApps[i].copy(locked = checked)
+        LockVault.setAppLocked(this, pkg, checked)
+        GuardCache.invalidate()
+        refreshAppsCount()
+        applyFilter()
+    }
+
+    private fun bindIcon(target: ImageView, pkg: String) {
+        target.tag = pkg
+        val cached = iconCache.get(pkg)
+        if (cached != null) {
+            target.setImageDrawable(cached)
+            return
+        }
+        target.setImageDrawable(null)
+        try {
+            iconExecutor.execute {
+                val d = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+                if (d != null) iconCache.put(pkg, d)
+                runOnUiThread {
+                    if (!isDestroyed && target.tag == pkg) target.setImageDrawable(d)
+                }
+            }
+        } catch (_: Exception) {
+            // Executor already shut down (activity closing).
         }
     }
 
-    private fun renderApps() {
-        appListContainer.removeAllViews()
-        val density = resources.displayMetrics.density
-        val query = searchAppsInput.text.toString().trim().lowercase()
-        val visible = apps.filter {
-            query.isEmpty() || it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
-        }
-        emptyAppsText.visibility = if (visible.isEmpty() && apps.isNotEmpty()) View.VISIBLE else View.GONE
+    private inner class AppAdapter : ListAdapter<AppRow, AppVH>(APP_DIFF) {
 
-        for (row in visible) {
-            val view = layoutInflater.inflate(R.layout.item_app_lock, appListContainer, false)
-            view.findViewById<ImageView>(R.id.appIcon).setImageDrawable(row.icon)
-            view.findViewById<TextView>(R.id.appLabel).text = row.label
-            view.findViewById<TextView>(R.id.appPackage).text = row.packageName
-            val sw = view.findViewById<Switch>(R.id.appLockSwitch)
-            sw.setOnCheckedChangeListener(null)
-            sw.isChecked = row.locked
-            sw.setOnCheckedChangeListener { _, isChecked ->
-                row.locked = isChecked
-                LockVault.setAppLocked(this@MainActivity, row.packageName, isChecked)
-                refreshAppsCount()
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppVH {
+            val v = layoutInflater.inflate(R.layout.item_app_lock, parent, false)
+            Fx.pressable(v)
+            return AppVH(v)
+        }
+
+        override fun onBindViewHolder(holder: AppVH, position: Int) {
+            val row = getItem(position)
+            holder.label.text = row.label
+            holder.pkg.text = row.packageName
+            bindIcon(holder.icon, row.packageName)
+            holder.toggle.setOnCheckedChangeListener(null)
+            holder.toggle.isChecked = row.locked
+            holder.toggle.jumpDrawablesToCurrentState()
+            holder.toggle.setOnCheckedChangeListener { _, isChecked ->
+                onAppToggled(row.packageName, isChecked)
             }
-            view.setOnClickListener { sw.toggle() }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.bottomMargin = (8 * density).toInt()
-            appListContainer.addView(view, lp)
+            holder.itemView.setOnClickListener { holder.toggle.toggle() }
         }
     }
 

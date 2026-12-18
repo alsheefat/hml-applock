@@ -2,6 +2,8 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginTop="4dp"
+    android:layout_marginBottom="4dp"
     android:background="@drawable/glass_pill"
     android:gravity="center_vertical"
     android:orientation="horizontal"
@@ -12,6 +14,7 @@
         android:layout_width="42dp"
         android:layout_height="42dp"
         android:background="@drawable/glass_card_glow"
+        android:contentDescription="@null"
         android:padding="6dp" />
 
     <LinearLayout
@@ -25,8 +28,8 @@
             android:id="@+id/appLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:maxLines="1"
             android:ellipsize="end"
+            android:maxLines="1"
             android:text="App"
             android:textColor="@color/text_primary"
             android:textSize="13sp"
@@ -36,8 +39,8 @@
             android:id="@+id/appPackage"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:maxLines="1"
             android:ellipsize="end"
+            android:maxLines="1"
             android:text="com.example.app"
             android:textColor="@color/text_muted"
             android:textSize="10sp" />

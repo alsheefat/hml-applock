@@ -1,12 +1,16 @@
 package com.hmlai.applock
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.GridLayout
@@ -36,12 +40,14 @@ class LockScreenActivity : AppCompatActivity() {
 
     private var targetPkg: String = ""
     private var mode: String = MODE_APP_LOCK
+    private var granted = false
 
     private lateinit var lockTitle: TextView
     private lateinit var lockSubtitle: TextView
     private lateinit var lockStatusText: TextView
     private lateinit var targetAppIcon: ImageView
     private lateinit var methodChipsContainer: LinearLayout
+    private lateinit var glassCard: View
 
     private lateinit var panelFingerprint: View
     private lateinit var panelPin: View
@@ -62,6 +68,11 @@ class LockScreenActivity : AppCompatActivity() {
     private var faceEyeEngine: OfflineFaceEyeEngine? = null
     private var voiceCanceller: (() -> Unit)? = null
 
+    private val resetStatusRunnable = Runnable {
+        lockStatusText.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
+        lockStatusText.text = "Protected by HML Applock"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Hide lock screen content from screenshots & Recents close-tab previews
@@ -77,6 +88,7 @@ class LockScreenActivity : AppCompatActivity() {
         lockStatusText = findViewById(R.id.lockStatusText)
         targetAppIcon = findViewById(R.id.targetAppIcon)
         methodChipsContainer = findViewById(R.id.methodChipsContainer)
+        glassCard = findViewById(R.id.lockGlassCard)
 
         panelFingerprint = findViewById(R.id.panelFingerprint)
         panelPin = findViewById(R.id.panelPin)
@@ -119,17 +131,67 @@ class LockScreenActivity : AppCompatActivity() {
 
         val enabled = LockVault.getEnabledMethods(this)
         if (enabled.isEmpty()) {
-            grantAccess()
+            grantAccess(animate = false)
             return
         }
+        playEntrance()
         switchToMethod(LockVault.getPrimaryMethod(this))
     }
 
+    /**
+     * The activity is single-instance. If another locked app opens while this screen is still
+     * up, Android delivers the new request here instead of creating a new screen. Without this
+     * the old target stayed set and unlocking marked the WRONG app as unlocked.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        targetPkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
+        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_APP_LOCK
+        granted = false
+        LockVault.lockScreenVisible = true
+        findViewById<View>(android.R.id.content).apply {
+            animate().cancel()
+            alpha = 1f
+            scaleX = 1f
+            scaleY = 1f
+        }
+        bindHeaderInfo()
+        Fx.pop(targetAppIcon)
+        if (LockVault.getEnabledMethods(this).isNotEmpty()) {
+            switchToMethod(LockVault.getPrimaryMethod(this))
+        }
+    }
+
     override fun onDestroy() {
+        lockStatusText.removeCallbacks(resetStatusRunnable)
         stopActiveSensors()
         LockVault.lockScreenVisible = false
         super.onDestroy()
     }
+
+    // --------------------------------------------------------- Animations
+
+    private fun playEntrance() {
+        val content = findViewById<View>(android.R.id.content)
+        content.alpha = 0f
+        content.animate().alpha(1f).setDuration(170L).setInterpolator(DecelerateInterpolator()).start()
+        Fx.enter(findViewById(R.id.lockHeader), 30L, 14f)
+        Fx.enter(findViewById(R.id.methodSwitcherScroll), 60L, 18f)
+        Fx.enter(glassCard, 90L, 28f)
+        Fx.pop(targetAppIcon)
+    }
+
+    /** Fades a panel in when its lock method is selected. */
+    private fun showPanel(panel: View) {
+        panel.visibility = View.VISIBLE
+        panel.alpha = 0f
+        panel.translationY = 12f * resources.displayMetrics.density
+        panel.animate().alpha(1f).translationY(0f).setDuration(200L)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    // --------------------------------------------------------- Header & chips
 
     private fun bindHeaderInfo() {
         if (mode == MODE_UNINSTALL_GUARD) {
@@ -144,6 +206,7 @@ class LockScreenActivity : AppCompatActivity() {
             lockSubtitle.text = "Unlock vault with any active lock"
             return
         }
+        lockSubtitle.text = "Match any active lock to continue"
         try {
             val info = packageManager.getApplicationInfo(targetPkg, 0)
             targetAppIcon.setImageDrawable(packageManager.getApplicationIcon(info))
@@ -169,6 +232,7 @@ class LockScreenActivity : AppCompatActivity() {
                 tag = m.id
                 setOnClickListener { switchToMethod(m) }
             }
+            Fx.pressable(chip)
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -202,32 +266,32 @@ class LockScreenActivity : AppCompatActivity() {
 
         when (method) {
             LockMethod.FINGERPRINT -> {
-                panelFingerprint.visibility = View.VISIBLE
+                showPanel(panelFingerprint)
                 launchFingerprintPrompt()
             }
             LockMethod.PIN -> {
                 enteredPin.clear()
                 updatePinDots()
-                panelPin.visibility = View.VISIBLE
+                showPanel(panelPin)
             }
             LockMethod.PATTERN -> {
                 patternView.reset()
-                panelPattern.visibility = View.VISIBLE
+                showPanel(panelPattern)
             }
             LockMethod.PASSWORD -> {
                 passwordInput.setText("")
-                panelPassword.visibility = View.VISIBLE
+                showPanel(panelPassword)
             }
             LockMethod.FACE -> {
-                panelCamera.visibility = View.VISIBLE
+                showPanel(panelCamera)
                 startOfflineCamera(eyeMode = false)
             }
             LockMethod.EYE -> {
-                panelCamera.visibility = View.VISIBLE
+                showPanel(panelCamera)
                 startOfflineCamera(eyeMode = true)
             }
             LockMethod.VOICE -> {
-                panelVoice.visibility = View.VISIBLE
+                showPanel(panelVoice)
                 voiceHintText.text = "Tap below and speak your secret phrase"
             }
         }
@@ -243,8 +307,14 @@ class LockScreenActivity : AppCompatActivity() {
     // --------------------------------------------------------- Fingerprint
 
     private fun setupFingerprintButtons() {
-        findViewById<View>(R.id.btnTriggerFingerprint).setOnClickListener { launchFingerprintPrompt() }
-        findViewById<View>(R.id.btnRetryBio).setOnClickListener { launchFingerprintPrompt() }
+        findViewById<View>(R.id.btnTriggerFingerprint).apply {
+            Fx.pressable(this)
+            setOnClickListener { launchFingerprintPrompt() }
+        }
+        findViewById<View>(R.id.btnRetryBio).apply {
+            Fx.pressable(this)
+            setOnClickListener { launchFingerprintPrompt() }
+        }
     }
 
     private fun launchFingerprintPrompt() {
@@ -286,6 +356,7 @@ class LockScreenActivity : AppCompatActivity() {
 
     // --------------------------------------------------------- PIN
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun setupPinKeypad() {
         val grid = findViewById<GridLayout>(R.id.pinKeypadGrid)
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫")
@@ -301,6 +372,17 @@ class LockScreenActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 setBackgroundResource(R.drawable.glass_keypad_btn)
                 setOnClickListener { onPinKeyPressed(label) }
+                // Quick squish on touch so every key press feels responsive.
+                setOnTouchListener { v, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN ->
+                            v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(60L).start()
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(150L)
+                                .setInterpolator(OvershootInterpolator(2.5f)).start()
+                    }
+                    false
+                }
             }
             val lp = GridLayout.LayoutParams().apply {
                 width = size
@@ -313,12 +395,17 @@ class LockScreenActivity : AppCompatActivity() {
     }
 
     private fun onPinKeyPressed(key: String) {
+        clearStatusError()
+        var added = false
         when (key) {
             "C" -> enteredPin.clear()
             "⌫" -> if (enteredPin.isNotEmpty()) enteredPin.deleteCharAt(enteredPin.length - 1)
-            else -> if (enteredPin.length < 8) enteredPin.append(key)
+            else -> if (enteredPin.length < 8) {
+                enteredPin.append(key)
+                added = true
+            }
         }
-        updatePinDots()
+        updatePinDots(if (added) enteredPin.length - 1 else -1)
         val current = enteredPin.toString()
         if (current.length >= 4 && LockVault.verifyPin(this, current)) {
             grantAccess()
@@ -329,7 +416,7 @@ class LockScreenActivity : AppCompatActivity() {
         }
     }
 
-    private fun updatePinDots() {
+    private fun updatePinDots(popIndex: Int = -1) {
         pinDotsRow.removeAllViews()
         val density = resources.displayMetrics.density
         val dotSize = (14 * density).toInt()
@@ -342,6 +429,7 @@ class LockScreenActivity : AppCompatActivity() {
                 marginEnd = (10 * density).toInt()
             }
             pinDotsRow.addView(dot, lp)
+            if (i == popIndex) Fx.pop(dot)
         }
     }
 
@@ -370,7 +458,10 @@ class LockScreenActivity : AppCompatActivity() {
                 passwordInput.setText("")
             }
         }
-        findViewById<View>(R.id.btnUnlockPassword).setOnClickListener { check() }
+        findViewById<View>(R.id.btnUnlockPassword).apply {
+            Fx.pressable(this)
+            setOnClickListener { check() }
+        }
         passwordInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 check()
@@ -397,40 +488,54 @@ class LockScreenActivity : AppCompatActivity() {
     // --------------------------------------------------------- Voice
 
     private fun setupVoiceButton() {
-        findViewById<View>(R.id.btnStartVoice).setOnClickListener {
-            val enrolled = LockVault.getFloatTemplate(this, LockMethod.VOICE)
-            if (enrolled == null) {
-                setStatusError("Voice lock not enrolled")
-                return@setOnClickListener
-            }
-            voiceCanceller?.invoke()
-            voiceCanceller = OfflineVoiceEngine.recordAndExtract(
-                context = this,
-                onStatus = { msg -> voiceHintText.text = msg },
-                onSuccess = { candidate ->
-                    if (OfflineVoiceEngine.matchVoiceprint(candidate, enrolled)) {
-                        grantAccess()
-                    } else {
-                        setStatusError("Voice didn't match — try speaking clearly")
-                        voiceHintText.text = "No match. Tap to try again."
-                    }
-                },
-                onError = { err ->
-                    setStatusError(err)
-                    voiceHintText.text = err
+        findViewById<View>(R.id.btnStartVoice).apply {
+            Fx.pressable(this)
+            setOnClickListener {
+                val enrolled = LockVault.getFloatTemplate(this@LockScreenActivity, LockMethod.VOICE)
+                if (enrolled == null) {
+                    setStatusError("Voice lock not enrolled")
+                    return@setOnClickListener
                 }
-            )
+                voiceCanceller?.invoke()
+                voiceCanceller = OfflineVoiceEngine.recordAndExtract(
+                    context = this@LockScreenActivity,
+                    onStatus = { msg -> voiceHintText.text = msg },
+                    onSuccess = { candidate ->
+                        if (OfflineVoiceEngine.matchVoiceprint(candidate, enrolled)) {
+                            grantAccess()
+                        } else {
+                            setStatusError("Voice didn't match — try speaking clearly")
+                            voiceHintText.text = "No match. Tap to try again."
+                        }
+                    },
+                    onError = { err ->
+                        setStatusError(err)
+                        voiceHintText.text = err
+                    }
+                )
+            }
         }
     }
 
     // --------------------------------------------------------- Unlock Result
 
     private fun setStatusError(msg: String) {
+        lockStatusText.removeCallbacks(resetStatusRunnable)
         lockStatusText.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
         lockStatusText.text = msg
+        Fx.shake(glassCard)
+        // Don't leave the red error on screen forever.
+        lockStatusText.postDelayed(resetStatusRunnable, 2500L)
     }
 
-    private fun grantAccess() {
+    private fun clearStatusError() {
+        lockStatusText.removeCallbacks(resetStatusRunnable)
+        resetStatusRunnable.run()
+    }
+
+    private fun grantAccess(animate: Boolean = true) {
+        if (granted) return
+        granted = true
         stopActiveSensors()
         when (mode) {
             MODE_UNINSTALL_GUARD -> LockVault.grantAdminBypass(25_000L)
@@ -445,7 +550,20 @@ class LockScreenActivity : AppCompatActivity() {
             }
         }
         LockVault.lockScreenVisible = false
-        finish()
-        overridePendingTransition(0, 0)
+
+        if (!animate) {
+            finish()
+            overridePendingTransition(0, 0)
+            return
+        }
+        // Soft zoom-fade so the unlocked app appears smoothly instead of popping in.
+        val content = findViewById<View>(android.R.id.content)
+        content.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(150L).start()
+        content.postDelayed({
+            if (!isFinishing) {
+                finish()
+                overridePendingTransition(0, 0)
+            }
+        }, 160L)
     }
 }

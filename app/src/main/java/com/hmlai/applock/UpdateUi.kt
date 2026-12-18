@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ProgressDialog
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** HML Agent-style update popup: quiet on startup, explicit when the user taps Check. */
@@ -11,13 +12,21 @@ object UpdateUi {
 
     private const val PREFS = "hml_applock_updates"
     private const val KEY_LAST_PROMPT = "last_prompt_build"
+    private const val AUTO_CHECK_GAP_MS = 10 * 60_000L
 
     private var promptShowing = false
     private var checking = false
+    private var lastAutoCheckAt = 0L
 
-    /** Call from onCreate/onResume: only shows a dialog when a newer build exists. */
+    /**
+     * Call from onResume: only shows a dialog when a newer build exists. Throttled so
+     * returning from Settings does not hit the network every single time.
+     */
     fun checkOnStart(activity: Activity) {
         if (promptShowing || checking) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAutoCheckAt != 0L && now - lastAutoCheckAt < AUTO_CHECK_GAP_MS) return
+        lastAutoCheckAt = now
         checking = true
         UpdateManager.checkForUpdate { info, _ ->
             checking = false

@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <style name="Animation.HmlApplock" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/hml_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/hml_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/hml_pop_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/hml_pop_exit</item>
+    </style>
+
     <style name="Theme.HmlApplock" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@drawable/bg_genz_mesh</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.HmlApplock</item>
         <item name="colorPrimary">@color/accent_blue</item>
         <item name="colorSecondary">@color/accent_cyan</item>
         <item name="colorSurface">@color/bg_surface</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
     </style>
 
+    <!-- The lock screen animates its own content, so it opens/closes without a window animation. -->
     <style name="Theme.HmlApplock.Lock" parent="Theme.HmlApplock">
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowDisablePreview">true</item>
