@@ -1,32 +1,21 @@
-# HML Applock fix pack
+# HML Applock fix pack v3 (tar.gz)
 
-Copy the `app/` folder over your repo's `app/` folder (same paths, overwrite when asked), then commit and push.
-Your GitHub workflow builds the APK and the in-app updater offers it.
+From Termux, inside your cloned repo:
 
-## New files
-- app/src/main/java/com/hmlai/applock/GuardCache.kt
-- app/src/main/java/com/hmlai/applock/Fx.kt
-- app/src/main/java/com/hmlai/applock/PermissionGuide.kt
-- app/src/main/res/layout/header_main.xml
-- app/src/main/res/anim/hml_enter.xml, hml_exit.xml, hml_pop_enter.xml, hml_pop_exit.xml
+    cd ~/hml-applock
+    tar -xzf ~/storage/downloads/hml-applock-fix.tar.gz
+    git add -A
+    git commit -m "Fix pack v3: crash screen, faster lock, smoother animations"
+    git push origin main
 
-## Replaced files
-- ApplockAccessibilityService.kt, AppGuardService.kt, LockScreenActivity.kt, LockSupport.kt,
-  MainActivity.kt, SettingsActivity.kt, UpdateUi.kt
-- res/layout/activity_main.xml, res/layout/item_app_lock.xml
-- res/values/themes.xml, res/xml/accessibility_service_config.xml
+The archive only contains the changed files (same paths as the repo), so extracting it overwrites them in place.
+Install the APK from GitHub -> Releases -> hml-applock.apk (not "Source code (zip)").
 
-## What changed
-1. Recents shield: only real Recents screens trigger it (notification shade and the clipboard "copied" popup no longer do),
-   and it is only shown when a locked app is actually in Recents.
-2. Speed: cached lock/hardware state, event filtering, recycled app list with lazy icons, throttled update check.
-3. Animations: screen transitions, lock screen fade/pop, key press feedback, shake on wrong input, animated list.
-4. First-run permission flow incl. Android 13+ "Allow restricted settings" step (before Accessibility).
-5. Bugs: wrong app unlocked when two locked apps open back to back (onNewIntent), flow stuck after denying notifications,
-   update check on every resume, stale red error text, cramped logo picker, duplicate update prompts.
-
-If the build fails, send me the Gradle error text and I'll fix it.
-
-## v2 (launch crash fix)
-MainActivity inflated the header with the RecyclerView as parent before a LayoutManager was set,
-which throws and crashes the app at startup. The LayoutManager is now set first.
+## What is in v3
+- Crash screen (CrashReporter.kt, CrashActivity.kt, HmlApp.kt, AndroidManifest.xml): shows the exact error with Copy/Share/Restart.
+- Launch crash fix (LayoutManager set before inflating the header).
+- Recents shield only on the real Recents screen and only when a locked app is there.
+- Lock only counts as active when a method is really enabled (no more instantly-closing lock screens).
+- Cached lock state, filtered accessibility events, recycled app list with lazy icons.
+- Guided permissions on first open incl. Android 13+ "Allow restricted settings"; no nagging (24h snooze).
+- Animations: screen transitions, lock screen fade/pop, key squish, shake + haptics, list row slide-in, text fades.

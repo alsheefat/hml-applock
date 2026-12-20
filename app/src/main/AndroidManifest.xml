@@ -33,6 +33,7 @@
     </queries>
 
     <application
+        android:name=".HmlApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -46,6 +47,15 @@
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Shows the error text after a crash. Own process so it works even if the app is broken. -->
+        <activity
+            android:name=".CrashActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":crash"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- Customizable launcher logos & stealth disguises -->
         <activity-alias

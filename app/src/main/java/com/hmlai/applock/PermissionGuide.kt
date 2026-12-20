@@ -33,6 +33,8 @@ class PermissionGuide(
         const val PREFS = "hml_applock_ui"
         const val KEY_NOTIF_ASKED = "notif_asked"
         const val KEY_RESTRICTED_ACK = "restricted_ack"
+        const val KEY_SNOOZE_UNTIL = "perm_snooze_until"
+        const val SNOOZE_MS = 24L * 60L * 60L * 1000L
     }
 
     private class Step(
@@ -76,6 +78,18 @@ class PermissionGuide(
         lastShownStep = -1
         hintShown = false
         advance()
+    }
+
+    /**
+     * Launch-time prompt: only for the essentials (not device admin), and not again for a day
+     * after the user taps "Later", so it never nags on every open.
+     */
+    fun maybeAutoStart() {
+        if (flowActive) return
+        if (System.currentTimeMillis() < prefs.getLong(KEY_SNOOZE_UNTIL, 0L)) return
+        val essentialMissing = needsNotificationPrompt() ||
+            steps().any { it.key != "admin" && !it.isGranted() }
+        if (essentialMissing) start()
     }
 
     fun hasMissing(): Boolean = needsNotificationPrompt() || steps().any { !it.isGranted() }
@@ -255,7 +269,10 @@ class PermissionGuide(
                     if (step.key == "restricted") "" else "\n\nYou will be taken to Android settings. Come back to continue automatically."
             )
             .setPositiveButton(step.positive) { _, _ -> step.open() }
-            .setNegativeButton("Later") { _, _ -> flowActive = false }
+            .setNegativeButton("Later") { _, _ ->
+                flowActive = false
+                prefs.edit().putLong(KEY_SNOOZE_UNTIL, System.currentTimeMillis() + SNOOZE_MS).apply()
+            }
             .setCancelable(false)
             .show()
     }

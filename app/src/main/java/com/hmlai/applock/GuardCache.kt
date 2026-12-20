@@ -38,7 +38,7 @@ object GuardCache {
             lockedApps = LockVault.getLockedApps(app),
             hideRecents = LockVault.isHideRecentsEnabled(app),
             antiUninstall = LockVault.isAntiUninstallEnabled(app),
-            setupComplete = LockVault.isSetupComplete(app),
+            setupComplete = LockVault.getEnabledMethods(app).isNotEmpty(),
             takenAt = now
         )
         snapshot = fresh

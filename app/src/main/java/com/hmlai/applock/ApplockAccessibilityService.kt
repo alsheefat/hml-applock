@@ -159,7 +159,7 @@ class ApplockAccessibilityService : AccessibilityService() {
             (event.keyCode == KeyEvent.KEYCODE_APP_SWITCH || event.keyCode == KeyEvent.KEYCODE_RECENT_APPS)
         ) {
             val snap = GuardCache.get(this)
-            if (snap.hideRecents && lastPkg.isNotEmpty() && lastPkg in snap.lockedApps) {
+            if (snap.setupComplete && snap.hideRecents && lastPkg.isNotEmpty() && lastPkg in snap.lockedApps) {
                 enterRecents()
                 requestShield()
             }
@@ -197,7 +197,9 @@ class ApplockAccessibilityService : AccessibilityService() {
         val snap = GuardCache.get(this)
 
         // 1) Recents / Close-Tab Shield
-        if (snap.hideRecents && snap.lockedApps.isNotEmpty() && isRecentsWindow(pkg, cls, isContentChange)) {
+        if (snap.setupComplete && snap.hideRecents && snap.lockedApps.isNotEmpty() &&
+            isRecentsWindow(pkg, cls, isContentChange)
+        ) {
             onRecentsVisible(snap)
             return
         }

@@ -49,6 +49,15 @@ object Fx {
         ).setDuration(360L).start()
     }
 
+    /** Changes text with a soft fade instead of snapping. */
+    fun swapText(view: android.widget.TextView, text: CharSequence) {
+        if (view.text.toString() == text.toString()) return
+        view.animate().cancel()
+        view.text = text
+        view.alpha = 0.35f
+        view.animate().alpha(1f).setDuration(220L).start()
+    }
+
     /** Pop-in with overshoot (PIN dots, icons). */
     fun pop(view: View) {
         view.scaleX = 0.5f

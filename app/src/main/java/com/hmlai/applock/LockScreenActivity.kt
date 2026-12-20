@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
@@ -395,6 +396,7 @@ class LockScreenActivity : AppCompatActivity() {
     }
 
     private fun onPinKeyPressed(key: String) {
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         clearStatusError()
         var added = false
         when (key) {
@@ -524,6 +526,7 @@ class LockScreenActivity : AppCompatActivity() {
         lockStatusText.setTextColor(ContextCompat.getColor(this, R.color.accent_rose))
         lockStatusText.text = msg
         Fx.shake(glassCard)
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         // Don't leave the red error on screen forever.
         lockStatusText.postDelayed(resetStatusRunnable, 2500L)
     }

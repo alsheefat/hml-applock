@@ -8,6 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +22,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -110,6 +113,11 @@ class MainActivity : AppCompatActivity() {
         recycler.adapter = ConcatAdapter(HeaderAdapter(header), appAdapter)
         recycler.setItemViewCacheSize(10)
         (recycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+        recycler.itemAnimator?.apply {
+            addDuration = 220L
+            removeDuration = 160L
+            moveDuration = 240L
+        }
 
         header.findViewById<View>(R.id.btnSettings).apply {
             Fx.pressable(this)
@@ -142,7 +150,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        recycler.post { showCrashDialogIfAny() }
+
         AppGuardService.ensureRunning(this)
+    }
+
+    private fun showCrashDialogIfAny() {
+        val report = CrashReporter.readPending(this) ?: return
+        CrashReporter.clear(this)
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("HML Applock closed unexpectedly")
+            .setMessage("Copy the error and send it so it can be fixed.\n\n" + report.take(500))
+            .setPositiveButton("Copy error") { _, _ -> CrashReporter.copy(this, report) }
+            .setNegativeButton("Dismiss", null)
+            .show()
     }
 
     override fun onResume() {
@@ -151,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         GuardCache.invalidate()
 
         // Gate entry on a fresh launch only, not when returning from the unlock screen.
-        if (!returnedFromUnlock && LockVault.isSetupComplete(this) &&
+        if (!returnedFromUnlock && LockVault.getEnabledMethods(this).isNotEmpty() &&
             LockVault.isLockSelfEnabled(this) && !LockVault.isTemporarilyUnlocked(packageName)
         ) {
             returnedFromUnlock = true
@@ -165,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             // First open: walk the user through the permissions instead of hiding them in Settings.
             if (!permissionCheckDone) {
                 permissionCheckDone = true
-                recycler.post { if (guide.hasMissing()) guide.start() }
+                recycler.post { guide.maybeAutoStart() }
             }
             guide.onResume()
         }
@@ -189,11 +211,11 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAll() {
         val configured = LockVault.getConfiguredMethods(this)
         val enabled = LockVault.getEnabledMethods(this)
-        statusText.text = when {
+        Fx.swapText(statusText, when {
             configured.isEmpty() -> "No lock configured yet. Add a lock method below."
             enabled.isEmpty() -> "Locks configured but none enabled. Enable at least one."
             else -> "Protected | ${enabled.size} active lock${if (enabled.size > 1) "s" else ""} | ${LockVault.getLockedApps(this).size} apps locked"
-        }
+        })
         refreshMethodRows()
         refreshAppsCount()
     }
@@ -291,6 +313,7 @@ class MainActivity : AppCompatActivity() {
                 if (nowEnabled) "Fingerprint lock enabled" else "Fingerprint lock disabled",
                 Toast.LENGTH_SHORT
             ).show()
+            animateMethodChange()
             refreshAll()
             return
         }
@@ -312,7 +335,12 @@ class MainActivity : AppCompatActivity() {
             LockVault.setPrimaryMethod(this, method)
         }
         ensureSelfLocked()
+        animateMethodChange()
         refreshAll()
+    }
+
+    private fun animateMethodChange() {
+        TransitionManager.beginDelayedTransition(methodListContainer, AutoTransition().setDuration(200L))
     }
 
     /** Once a lock is active, this app is locked with that same lock. */
@@ -409,6 +437,8 @@ class MainActivity : AppCompatActivity() {
 
     private inner class AppAdapter : ListAdapter<AppRow, AppVH>(APP_DIFF) {
 
+        private var lastAnimatedPos = -1
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppVH {
             val v = layoutInflater.inflate(R.layout.item_app_lock, parent, false)
             Fx.pressable(v)
@@ -417,6 +447,14 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: AppVH, position: Int) {
             val row = getItem(position)
+            // Reused views must start clean; only the first rows get the slide-in.
+            holder.itemView.animate().cancel()
+            holder.itemView.alpha = 1f
+            holder.itemView.translationY = 0f
+            if (position > lastAnimatedPos && position < 14) {
+                lastAnimatedPos = position
+                Fx.enter(holder.itemView, position * 28L, 14f)
+            }
             holder.label.text = row.label
             holder.pkg.text = row.packageName
             bindIcon(holder.icon, row.packageName)
