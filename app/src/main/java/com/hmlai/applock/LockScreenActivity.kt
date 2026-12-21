@@ -37,6 +37,7 @@ class LockScreenActivity : AppCompatActivity() {
         const val MODE_APP_LOCK = "app_lock"
         const val MODE_UNINSTALL_GUARD = "uninstall_guard"
         const val MODE_SELF_OPEN = "self_open"
+        const val MODE_RECENTS = "recents"
     }
 
     private var targetPkg: String = ""
@@ -195,6 +196,12 @@ class LockScreenActivity : AppCompatActivity() {
     // --------------------------------------------------------- Header & chips
 
     private fun bindHeaderInfo() {
+        if (mode == MODE_RECENTS) {
+            targetAppIcon.setImageResource(R.drawable.ic_lock_shield)
+            lockTitle.text = "Recents Locked"
+            lockSubtitle.text = "Unlock to view your recent apps"
+            return
+        }
         if (mode == MODE_UNINSTALL_GUARD) {
             targetAppIcon.setImageResource(R.drawable.ic_lock_shield)
             lockTitle.text = "Uninstall Protection"
@@ -542,6 +549,7 @@ class LockScreenActivity : AppCompatActivity() {
         stopActiveSensors()
         when (mode) {
             MODE_UNINSTALL_GUARD -> LockVault.grantAdminBypass(25_000L)
+            MODE_RECENTS -> ApplockAccessibilityService.instance?.onRecentsUnlocked()
             MODE_SELF_OPEN -> {
                 LockVault.markUnlocked(packageName, 10 * 60_000L)
                 setResult(RESULT_OK)

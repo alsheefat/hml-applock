@@ -1,21 +1,20 @@
-# HML Applock fix pack v3 (tar.gz)
+# HML Applock fix pack v4 (tar.gz)
 
 From Termux, inside your cloned repo:
 
     cd ~/hml-applock
     tar -xzf ~/storage/downloads/hml-applock-fix.tar.gz
     git add -A
-    git commit -m "Fix pack v3: crash screen, faster lock, smoother animations"
+    git commit -m "Fix pack v4: recents unlock cover, restricted settings flow, layout"
     git push origin main
 
-The archive only contains the changed files (same paths as the repo), so extracting it overwrites them in place.
 Install the APK from GitHub -> Releases -> hml-applock.apk (not "Source code (zip)").
 
-## What is in v3
-- Crash screen (CrashReporter.kt, CrashActivity.kt, HmlApp.kt, AndroidManifest.xml): shows the exact error with Copy/Share/Restart.
-- Launch crash fix (LayoutManager set before inflating the header).
-- Recents shield only on the real Recents screen and only when a locked app is there.
-- Lock only counts as active when a method is really enabled (no more instantly-closing lock screens).
-- Cached lock state, filtered accessibility events, recycled app list with lazy icons.
-- Guided permissions on first open incl. Android 13+ "Allow restricted settings"; no nagging (24h snooze).
-- Animations: screen transitions, lock screen fade/pop, key squish, shake + haptics, list row slide-in, text fades.
+## v4 changes
+1. Recents: fully opaque full-screen cover ("Recents Locked") + the unlock screen opens like a locked app.
+   After unlocking, Recents reopens uncovered.
+2. Recents is only covered when a locked app is really in it (card text + usage events).
+3. Permission flow starts with "Allow restricted settings" (Android 13+), with Try Accessibility / Open App info buttons.
+4. Unfinished permissions are asked again on every launch and every time you return from a settings screen;
+   a "Setup incomplete" banner on the main screen restarts the flow.
+5. Main screen layout reworked (top bar, status card, section titles, cleaner rows).

@@ -12,15 +12,22 @@ import android.os.Process
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
- * Step-by-step permission setup shared by the main screen (first launch) and Settings.
+ * Step-by-step permission setup shared by the main screen and Settings.
  *
- * Order: notifications (runtime popup) -> usage access -> restricted settings (Android 13+)
- * -> accessibility -> overlay -> device admin.
+ * Order: restricted settings (Android 13+) -> accessibility -> usage access -> overlay ->
+ * notifications -> device admin. Restricted settings comes first because Android blocks the
+ * other special permissions for apps installed outside the Play Store until it is allowed.
+ *
+ * Behaviour:
+ * - Every time the user returns from a system screen and something is still missing, the same
+ *   step is shown again, so the flow never silently stops half way.
+ * - On every app launch the essentials are checked again (see [maybeAutoStart]).
  *
  * Create it as a property of the activity so the permission launcher is registered in time.
  */
@@ -33,8 +40,7 @@ class PermissionGuide(
         const val PREFS = "hml_applock_ui"
         const val KEY_NOTIF_ASKED = "notif_asked"
         const val KEY_RESTRICTED_ACK = "restricted_ack"
-        const val KEY_SNOOZE_UNTIL = "perm_snooze_until"
-        const val SNOOZE_MS = 24L * 60L * 60L * 1000L
+        val ESSENTIAL = setOf("restricted", "accessibility", "usage", "overlay")
     }
 
     private class Step(
@@ -43,7 +49,9 @@ class PermissionGuide(
         val reason: String,
         val positive: String,
         val isGranted: () -> Boolean,
-        val open: () -> Unit
+        val open: () -> Unit,
+        val extraLabel: String? = null,
+        val extraOpen: (() -> Unit)? = null
     )
 
     // Not available while the activity is still being constructed, so resolve lazily.
@@ -52,6 +60,7 @@ class PermissionGuide(
     private var flowActive = false
     private var lastShownStep = -1
     private var hintShown = false
+    private var dialog: AlertDialog? = null
 
     val isActive: Boolean get() = flowActive
 
@@ -73,55 +82,54 @@ class PermissionGuide(
 
     // ------------------------------------------------------------------ Public API
 
+    /** User pressed "Set up permissions": always start, beginning with restricted settings again. */
     fun start() {
-        flowActive = true
-        lastShownStep = -1
-        hintShown = false
-        advance()
+        if (Build.VERSION.SDK_INT >= 33 && !ApplockAccessibilityService.isEnabledInSettings(activity)) {
+            prefs.edit().putBoolean(KEY_RESTRICTED_ACK, false).apply()
+        }
+        beginFlow()
     }
 
-    /**
-     * Launch-time prompt: only for the essentials (not device admin), and not again for a day
-     * after the user taps "Later", so it never nags on every open.
-     */
+    /** Launch-time check: if any essential permission is still missing, continue the setup. */
     fun maybeAutoStart() {
         if (flowActive) return
-        if (System.currentTimeMillis() < prefs.getLong(KEY_SNOOZE_UNTIL, 0L)) return
-        val essentialMissing = needsNotificationPrompt() ||
-            steps().any { it.key != "admin" && !it.isGranted() }
-        if (essentialMissing) start()
+        if (hasEssentialMissing()) beginFlow()
     }
 
-    fun hasMissing(): Boolean = needsNotificationPrompt() || steps().any { !it.isGranted() }
+    fun hasEssentialMissing(): Boolean =
+        steps().any { it.key in ESSENTIAL && !it.isGranted() }
+
+    fun hasMissing(): Boolean = steps().any { !it.isGranted() }
 
     /** Call from onResume of the host activity. */
     fun onResume() {
         if (!flowActive) return
-        if (needsNotificationPrompt()) return // runtime popup in progress
+        if (dialog?.isShowing == true) return
 
         val list = steps()
         val next = list.indexOfFirst { !it.isGranted() }
         when {
             next == -1 -> finishFlow()
-            next != lastShownStep -> advance()
-            list[next].key == "accessibility" && Build.VERSION.SDK_INT >= 33 && !hintShown -> {
+            list[next].key == "accessibility" && Build.VERSION.SDK_INT >= 33 &&
+                lastShownStep == next && !hintShown -> {
                 // Came back from Accessibility without enabling it: very likely greyed out.
                 hintShown = true
                 showRestrictedHint()
             }
+            else -> advance()
         }
     }
 
     fun summary(): String = buildString {
-        append("Usage: ").append(onOff(hasUsageAccess()))
-        append("   Accessibility: ").append(onOff(ApplockAccessibilityService.isEnabledInSettings(activity)))
+        append("Accessibility: ").append(onOff(ApplockAccessibilityService.isEnabledInSettings(activity)))
+        append("   Usage: ").append(onOff(hasUsageAccess()))
         append("   Overlay: ").append(onOff(Settings.canDrawOverlays(activity)))
         append('\n')
         append("Device admin: ").append(onOff(isDeviceAdminActive()))
         append("   Notifications: ").append(onOff(hasNotificationPermission()))
-        if (restrictedPending()) {
+        if (!restrictedDone()) {
             append('\n')
-            append("Android 13+: allow restricted settings in App info so Accessibility can be enabled.")
+            append("Android 13+: allow restricted settings first, or Accessibility stays greyed out.")
         }
     }
 
@@ -163,6 +171,13 @@ class PermissionGuide(
 
     // ------------------------------------------------------------------ Flow
 
+    private fun beginFlow() {
+        flowActive = true
+        lastShownStep = -1
+        hintShown = false
+        advance()
+    }
+
     private fun onOff(v: Boolean) = if (v) "on" else "off"
 
     private fun needsNotificationPrompt(): Boolean =
@@ -172,12 +187,12 @@ class PermissionGuide(
 
     /**
      * Android 13+ blocks Accessibility for apps installed outside the Play Store ("restricted
-     * settings"). We ask the user once to allow it, then the flow moves on.
+     * settings"). Done when the user has been sent to App info, or Accessibility already works.
      */
-    private fun restrictedPending(): Boolean =
-        Build.VERSION.SDK_INT >= 33 &&
-            !prefs.getBoolean(KEY_RESTRICTED_ACK, false) &&
-            !ApplockAccessibilityService.isEnabledInSettings(activity)
+    private fun restrictedDone(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            prefs.getBoolean(KEY_RESTRICTED_ACK, false) ||
+            ApplockAccessibilityService.isEnabledInSettings(activity)
 
     private fun openAppInfo() {
         prefs.edit().putBoolean(KEY_RESTRICTED_ACK, true).apply()
@@ -187,73 +202,99 @@ class PermissionGuide(
         )
     }
 
+    private fun openAccessibilitySettings() {
+        activity.startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
     private fun steps(): List<Step> {
         val list = ArrayList<Step>()
-        list += Step(
-            "usage",
-            "Usage access",
-            "Lets HML Applock notice when a protected app opens.",
-            "Open settings",
-            { hasUsageAccess() }
-        ) {
-            activity.startActivity(
-                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }
+
         if (Build.VERSION.SDK_INT >= 33) {
             list += Step(
-                "restricted",
-                "Allow restricted settings",
-                "Android blocks Accessibility for apps installed outside the Play Store, so the " +
-                    "Accessibility switch stays greyed out until you allow it.\n\n" +
-                    "1. Tap \"Open App info\"\n" +
-                    "2. Tap the \u22EE menu (top right)\n" +
-                    "3. Choose \"Allow restricted settings\"\n\n" +
-                    "If you don't see that option, open Accessibility once, tap HML Applock, " +
-                    "then come back to App info.",
-                "Open App info",
-                { !restrictedPending() }
-            ) { openAppInfo() }
-        }
-        list += Step(
-            "accessibility",
-            "Accessibility",
-            "Powers instant locking, recents hiding and the uninstall guard.",
-            "Open settings",
-            { ApplockAccessibilityService.isEnabledInSettings(activity) }
-        ) {
-            activity.startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                key = "restricted",
+                title = "Allow restricted settings",
+                reason = "Android blocks Accessibility and other special permissions for apps " +
+                    "installed outside the Play Store, so they stay greyed out until you allow this.\n\n" +
+                    "1. Tap \"Try Accessibility\", then tap HML Applock once. It will say " +
+                    "\"Restricted setting\". That is expected. Go back.\n\n" +
+                    "2. Tap \"Open App info\", then the \u22EE menu (top right), then " +
+                    "\"Allow restricted settings\".\n\n" +
+                    "Then come back here and the setup continues.",
+                positive = "Open App info",
+                isGranted = { restrictedDone() },
+                open = { openAppInfo() },
+                extraLabel = "Try Accessibility",
+                extraOpen = { openAccessibilitySettings() }
             )
         }
+
         list += Step(
-            "overlay",
-            "Display over other apps",
-            "Shows the lock screen on top of the protected app.",
-            "Open settings",
-            { Settings.canDrawOverlays(activity) }
-        ) {
-            activity.startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            key = "accessibility",
+            title = "Accessibility",
+            reason = "Powers instant locking, recents protection and the uninstall guard.\n\n" +
+                "Find HML Applock in the list and turn it on. Come back here afterwards.",
+            positive = "Open settings",
+            isGranted = { ApplockAccessibilityService.isEnabledInSettings(activity) },
+            open = { openAccessibilitySettings() }
+        )
+
+        list += Step(
+            key = "usage",
+            title = "Usage access",
+            reason = "Lets HML Applock notice when a protected app opens and which apps are in Recents.\n\n" +
+                "Pick HML Applock and allow it. Come back here afterwards.",
+            positive = "Open settings",
+            isGranted = { hasUsageAccess() },
+            open = {
+                activity.startActivity(
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+
+        list += Step(
+            key = "overlay",
+            title = "Display over other apps",
+            reason = "Shows the lock screen on top of the protected app.\n\n" +
+                "Turn it on for HML Applock, then come back here.",
+            positive = "Open settings",
+            isGranted = { Settings.canDrawOverlays(activity) },
+            open = {
+                activity.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            list += Step(
+                key = "notif",
+                title = "Notifications",
+                reason = "Needed for the small \"HML Applock active\" guard notification.",
+                positive = "Allow",
+                isGranted = { !needsNotificationPrompt() },
+                open = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
             )
         }
+
         list += Step(
-            "admin",
-            "Device admin",
-            "Helps block uninstall or tampering with HML Applock.",
-            "Continue",
-            { isDeviceAdminActive() }
-        ) { requestDeviceAdmin() }
+            key = "admin",
+            title = "Device admin",
+            reason = "Helps block uninstall or tampering with HML Applock.",
+            positive = "Continue",
+            isGranted = { isDeviceAdminActive() },
+            open = { requestDeviceAdmin() }
+        )
         return list
     }
 
     private fun advance() {
         if (activity.isFinishing || activity.isDestroyed) return
-        if (needsNotificationPrompt()) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
-        }
+        if (dialog?.isShowing == true) return
+
         val list = steps()
         val index = list.indexOfFirst { !it.isGranted() }
         if (index == -1) {
@@ -262,30 +303,33 @@ class PermissionGuide(
         }
         lastShownStep = index
         val step = list[index]
-        MaterialAlertDialogBuilder(activity)
+
+        val builder = MaterialAlertDialogBuilder(activity)
             .setTitle("Step ${index + 1} of ${list.size}: ${step.title}")
-            .setMessage(
-                step.reason +
-                    if (step.key == "restricted") "" else "\n\nYou will be taken to Android settings. Come back to continue automatically."
-            )
+            .setMessage(step.reason)
             .setPositiveButton(step.positive) { _, _ -> step.open() }
-            .setNegativeButton("Later") { _, _ ->
-                flowActive = false
-                prefs.edit().putLong(KEY_SNOOZE_UNTIL, System.currentTimeMillis() + SNOOZE_MS).apply()
-            }
+            .setNegativeButton("Later") { _, _ -> flowActive = false }
             .setCancelable(false)
-            .show()
+
+        val extraLabel = step.extraLabel
+        val extraOpen = step.extraOpen
+        if (extraLabel != null && extraOpen != null) {
+            builder.setNeutralButton(extraLabel) { _, _ -> extraOpen() }
+        }
+        dialog = builder.show()
     }
 
     private fun finishFlow() {
-        flowActive = false
-        Toast.makeText(activity, "All permissions are granted.", Toast.LENGTH_SHORT).show()
+        if (flowActive) {
+            flowActive = false
+            Toast.makeText(activity, "All permissions are granted.", Toast.LENGTH_SHORT).show()
+        }
         onChanged()
     }
 
     private fun showRestrictedHint() {
         if (activity.isFinishing || activity.isDestroyed) return
-        MaterialAlertDialogBuilder(activity)
+        dialog = MaterialAlertDialogBuilder(activity)
             .setTitle("Accessibility greyed out?")
             .setMessage(
                 "Android restricts Accessibility for apps installed outside the Play Store.\n\n" +
@@ -295,7 +339,7 @@ class PermissionGuide(
                     "4. Come back and turn on HML Applock in Accessibility."
             )
             .setPositiveButton("Open App info") { _, _ ->
-                lastShownStep = -1 // re-show the Accessibility step when we return
+                lastShownStep = -1 // show the Accessibility step again when we return
                 openAppInfo()
             }
             .setNegativeButton("Close", null)

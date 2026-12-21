@@ -9,11 +9,13 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -21,17 +23,21 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Lightweight Accessibility guard for HML Applock:
  * 1. Instant lock trigger when a protected app opens.
  * 2. Anti-Uninstall guard over Settings / PackageInstaller / Device Admin screens.
- * 3. Recents / Close-Tab privacy shield that hides locked apps' previews.
+ * 3. Recents privacy: when a locked app is in Recents, a full-screen opaque cover appears and the
+ *    unlock screen opens, exactly like opening a locked app. Unlocking reopens Recents.
  *
- * Performance notes: every event first passes through cheap package / event-type filters and
- * reads settings from [GuardCache] (never straight from SharedPreferences or binder services).
+ * Every event first passes cheap package / event-type filters and reads settings from
+ * [GuardCache], never straight from SharedPreferences or binder services.
  */
 class ApplockAccessibilityService : AccessibilityService() {
 
@@ -42,6 +48,10 @@ class ApplockAccessibilityService : AccessibilityService() {
         private const val VERDICT_NO = 0
         private const val VERDICT_YES = 1
         private const val VERDICT_UNKNOWN = -1
+
+        /** How long Recents stays open (and un-shielded) after a successful unlock. */
+        private const val RECENTS_UNLOCK_MS = 30_000L
+        private const val RECENTS_KEEP_ALIVE_MS = 20_000L
 
         @Volatile
         var instance: ApplockAccessibilityService? = null
@@ -75,18 +85,27 @@ class ApplockAccessibilityService : AccessibilityService() {
     private var recentsActive = false
     private var recentsLastSeen = 0L
     private var recentsEnteredAt = 0L
+    private var recentsUnlockedUntil = 0L
+    private var recentsGateLaunched = false
     private var lastProbeAt = 0L
     private var lastVerdict = VERDICT_UNKNOWN
     private var lastRecentsScanAt = 0L
     private var shieldShownAt = 0L
     private var shieldShowPending = false
+    private var shieldShowAt = 0L
+
+    // Which apps still have a card in Recents (from usage events), refreshed off the main thread
+    private val usageExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var aliveCache: Set<String>? = null
+    private var aliveCachedAt = 0L
+    private var aliveRefreshing = false
 
     // Uninstall guard state
     private var lastGuardScanAt = 0L
     private var guardRescanPending = false
     private var guardPkg = ""
 
-    // pkg -> lowercase launcher label, used to tell whether a locked app is in Recents
+    // pkg -> lowercase launcher label, used to read Recents cards
     @Volatile private var labelByPkg: Map<String, String> = emptyMap()
     @Volatile private var labelsBuiltAt = 0L
     @Volatile private var labelsBuilding = false
@@ -96,6 +115,7 @@ class ApplockAccessibilityService : AccessibilityService() {
         showRecentsShieldNow()
     }
     private val shieldHideRunnable = Runnable { hideShieldIfRecentsLeft() }
+    private val reevaluateRunnable = Runnable { reevaluateRecents() }
     private val guardRescanRunnable = Runnable {
         guardRescanPending = false
         val snap = GuardCache.get(this)
@@ -108,6 +128,8 @@ class ApplockAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Intent.ACTION_SCREEN_OFF) return
             recentsActive = false
+            recentsGateLaunched = false
+            recentsUnlockedUntil = 0L
             cancelPendingShield()
             mainHandler.removeCallbacks(shieldHideRunnable)
             hideRecentsShield()
@@ -140,10 +162,9 @@ class ApplockAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        mainHandler.removeCallbacks(shieldShowRunnable)
-        mainHandler.removeCallbacks(shieldHideRunnable)
-        mainHandler.removeCallbacks(guardRescanRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
+        usageExecutor.shutdownNow()
         removeShieldNow()
         instance = null
     }
@@ -151,7 +172,21 @@ class ApplockAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     /**
-     * Recents key pressed. If the app on screen is locked it WILL be in Recents, so mask it
+     * Called by the unlock screen after the user unlocked Recents. Recents closed when the unlock
+     * screen opened, so open it again, this time without the cover.
+     */
+    fun onRecentsUnlocked() {
+        recentsUnlockedUntil = SystemClock.uptimeMillis() + RECENTS_UNLOCK_MS
+        mainHandler.postDelayed({
+            try {
+                performGlobalAction(GLOBAL_ACTION_RECENTS)
+            } catch (_: Exception) {
+            }
+        }, 350L)
+    }
+
+    /**
+     * Recents key pressed. If the app on screen is locked it WILL be in Recents, so cover it
      * right away. Otherwise wait for the real Recents window and check what it contains.
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -161,7 +196,10 @@ class ApplockAccessibilityService : AccessibilityService() {
             val snap = GuardCache.get(this)
             if (snap.setupComplete && snap.hideRecents && lastPkg.isNotEmpty() && lastPkg in snap.lockedApps) {
                 enterRecents()
-                requestShield()
+                if (SystemClock.uptimeMillis() >= recentsUnlockedUntil) {
+                    requestShield(40L)
+                    launchRecentsGate()
+                }
             }
         }
         return false
@@ -183,10 +221,11 @@ class ApplockAccessibilityService : AccessibilityService() {
         val isContentChange = type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         val cls = event.className?.toString().orEmpty()
 
-        // Ignore events from our own overlay; only the lock screen should clear the shield.
+        // Ignore events from our own overlay; only the lock screen should clear the cover.
         if (pkg == packageName) {
             if (cls.contains("LockScreenActivity")) {
                 recentsActive = false
+                recentsGateLaunched = false
                 cancelPendingShield()
                 hideRecentsShield()
             }
@@ -196,7 +235,7 @@ class ApplockAccessibilityService : AccessibilityService() {
 
         val snap = GuardCache.get(this)
 
-        // 1) Recents / Close-Tab Shield
+        // 1) Recents / Close-Tab privacy
         if (snap.setupComplete && snap.hideRecents && snap.lockedApps.isNotEmpty() &&
             isRecentsWindow(pkg, cls, isContentChange)
         ) {
@@ -205,7 +244,7 @@ class ApplockAccessibilityService : AccessibilityService() {
         }
 
         // Notification shade, quick settings and the clipboard "copied" popup all live in
-        // SystemUI. They are never an app switch, so they must not touch the shield or locks.
+        // SystemUI. They are never an app switch, so they must not touch the cover or locks.
         if (pkg == SYSTEM_UI) return
 
         // Content changes are very frequent. Only the uninstall guard cares about them.
@@ -278,9 +317,11 @@ class ApplockAccessibilityService : AccessibilityService() {
         if (!recentsActive) {
             recentsActive = true
             recentsEnteredAt = now
+            recentsGateLaunched = false
             lastVerdict = VERDICT_UNKNOWN
             lastProbeAt = 0L
             LockVault.clearAllUnlocks()
+            refreshAliveAsync()
         }
         mainHandler.removeCallbacks(shieldHideRunnable)
     }
@@ -288,23 +329,98 @@ class ApplockAccessibilityService : AccessibilityService() {
     private fun onRecentsVisible(snap: GuardCache.Snapshot) {
         enterRecents()
         val now = SystemClock.uptimeMillis()
+
+        // Recently unlocked: leave Recents alone, and keep it open while the user is in it.
+        if (now < recentsUnlockedUntil) {
+            recentsUnlockedUntil = now + RECENTS_KEEP_ALIVE_MS
+            cancelPendingShield()
+            hideRecentsShield()
+            return
+        }
+
         if (now - lastProbeAt >= 250L) {
             lastProbeAt = now
             lastVerdict = probeRecents(snap.lockedApps)
         }
-        val settled = now - recentsEnteredAt > 600L
-        if (lastVerdict == VERDICT_NO && settled) {
-            // Recents shows app names and none of them is locked: nothing to hide.
-            cancelPendingShield()
-            hideRecentsShield()
-        } else {
-            requestShield()
+        evaluateRecents(snap)
+    }
+
+    /**
+     * Decides whether to cover Recents. Sources, in order: the visible Recents cards, then the
+     * usage events (which apps still have a card), and if neither is available the safe default
+     * of covering.
+     */
+    private fun evaluateRecents(snap: GuardCache.Snapshot) {
+        val now = SystemClock.uptimeMillis()
+        var verdict = lastVerdict
+        var trusted = verdict == VERDICT_NO && now - recentsEnteredAt > 600L
+
+        if (verdict == VERDICT_UNKNOWN) {
+            val alive = aliveCache
+            if (alive != null && aliveCachedAt >= recentsEnteredAt) {
+                verdict = if (snap.lockedApps.any { it in alive }) VERDICT_YES else VERDICT_NO
+                trusted = true
+            }
         }
+
+        when {
+            verdict == VERDICT_NO && trusted -> {
+                // Nothing locked is in Recents: no cover at all.
+                cancelPendingShield()
+                hideRecentsShield()
+            }
+            verdict == VERDICT_NO -> {
+                // Cards looked clean but the screen is still settling. Re-check shortly instead of
+                // covering, so a Recents screen without locked apps never gets a cover.
+                mainHandler.removeCallbacks(reevaluateRunnable)
+                mainHandler.postDelayed(reevaluateRunnable, maxOf(60L, 650L - (now - recentsEnteredAt)))
+            }
+            verdict == VERDICT_YES -> {
+                requestShield(40L)
+                launchRecentsGate()
+            }
+            else -> {
+                // Cannot tell yet: cover after a short wait for the usage check to answer.
+                requestShield(220L)
+            }
+        }
+    }
+
+    private fun reevaluateRecents() {
+        if (!recentsActive) return
+        if (SystemClock.uptimeMillis() < recentsUnlockedUntil) return
+        val snap = GuardCache.get(this)
+        if (!(snap.setupComplete && snap.hideRecents && snap.lockedApps.isNotEmpty())) return
+        evaluateRecents(snap)
+    }
+
+    private fun refreshAliveAsync() {
+        if (aliveRefreshing) return
+        aliveRefreshing = true
+        try {
+            usageExecutor.execute {
+                val result = try { UsageRecents.alivePackages(applicationContext) } catch (_: Throwable) { null }
+                mainHandler.post {
+                    aliveRefreshing = false
+                    aliveCache = result
+                    aliveCachedAt = SystemClock.uptimeMillis()
+                    reevaluateRecents()
+                }
+            }
+        } catch (_: Exception) {
+            aliveRefreshing = false
+        }
+    }
+
+    private fun launchRecentsGate() {
+        if (recentsGateLaunched) return
+        recentsGateLaunched = true
+        launchLockGate("", LockScreenActivity.MODE_RECENTS)
     }
 
     /**
      * Looks at the Recents cards. YES = a locked app is visible, NO = cards are readable and
-     * none is locked, UNKNOWN = cannot tell (then we stay on the safe side and show the shield).
+     * none is locked, UNKNOWN = cannot tell.
      */
     private fun probeRecents(locked: Set<String>): Int {
         val labels = labelByPkg
@@ -314,7 +430,7 @@ class ApplockAccessibilityService : AccessibilityService() {
         }
         val root = rootInActiveWindow ?: return VERDICT_UNKNOWN
         val texts = try {
-            collectTextSample(root, 90)
+            collectTextSample(root, 150)
         } finally {
             root.recycle()
         }
@@ -354,6 +470,7 @@ class ApplockAccessibilityService : AccessibilityService() {
     private fun leaveRecents() {
         if (!recentsActive) return
         recentsActive = false
+        recentsGateLaunched = false
         scheduleShieldHide(900L)
     }
 
@@ -447,14 +564,17 @@ class ApplockAccessibilityService : AccessibilityService() {
         }
     }
 
-    // ------------------------------------------------------------------ Shield
+    // ------------------------------------------------------------------ Cover (shield)
 
-    private fun requestShield() {
-        if (recentsShieldView == null && !shieldShowPending) {
-            shieldShowPending = true
-            mainHandler.removeCallbacks(shieldShowRunnable)
-            mainHandler.postDelayed(shieldShowRunnable, 100L)
-        }
+    private fun requestShield(delayMs: Long) {
+        if (recentsShieldView != null) return
+        val at = SystemClock.uptimeMillis() + delayMs
+        // Keep an earlier pending show; only shorten the wait, never extend it on every event.
+        if (shieldShowPending && shieldShowAt <= at) return
+        mainHandler.removeCallbacks(shieldShowRunnable)
+        shieldShowPending = true
+        shieldShowAt = at
+        mainHandler.postDelayed(shieldShowRunnable, delayMs)
     }
 
     private fun cancelPendingShield() {
@@ -482,44 +602,63 @@ class ApplockAccessibilityService : AccessibilityService() {
         shieldShownAt = 0L
     }
 
+    @Suppress("DEPRECATION")
+    private fun realScreenSize(): Pair<Int, Int>? {
+        return try {
+            val dm = DisplayMetrics()
+            windowManager?.defaultDisplay?.getRealMetrics(dm)
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) Pair(dm.widthPixels, dm.heightPixels) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun showRecentsShieldNow() {
         shieldShowPending = false
         if (recentsShieldView != null) return
         val wm = windowManager ?: return
         val density = resources.displayMetrics.density
 
-        val badge = TextView(this).apply {
-            text = "HML APPLOCK PRIVACY SHIELD"
-            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_lock_shield, 0, 0, 0)
-            compoundDrawablePadding = (6 * density).toInt()
-            setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 12f
-            letterSpacing = 0.08f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_lock_shield)
+            layoutParams = LinearLayout.LayoutParams((72 * density).toInt(), (72 * density).toInt())
         }
         val title = TextView(this).apply {
-            text = "Locked App Views Hidden"
+            text = "Recents Locked"
             setTextColor(Color.WHITE)
-            textSize = 20f
+            textSize = 24f
+            gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, (10 * density).toInt(), 0, (6 * density).toInt())
+            setPadding(0, (18 * density).toInt(), 0, (8 * density).toInt())
         }
         val sub = TextView(this).apply {
-            text = "Close-tab previews and thumbnails are masked."
+            text = "Unlock to view and switch between your recent apps."
             setTextColor(Color.parseColor("#B8C4D6"))
-            textSize = 13f
+            textSize = 14f
             gravity = Gravity.CENTER
         }
-        val homeBtn = TextView(this).apply {
-            text = "Go to Home"
+        val unlockBtn = TextView(this).apply {
+            text = "Unlock"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 15f
+            gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding((22 * density).toInt(), (11 * density).toInt(), (22 * density).toInt(), (11 * density).toInt())
+            setPadding((40 * density).toInt(), (14 * density).toInt(), (40 * density).toInt(), (14 * density).toInt())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#248CFF"))
                 cornerRadius = 999f
             }
+            setOnClickListener {
+                recentsGateLaunched = true
+                launchLockGate("", LockScreenActivity.MODE_RECENTS)
+            }
+        }
+        val homeBtn = TextView(this).apply {
+            text = "Go to Home"
+            setTextColor(Color.parseColor("#8FB8FF"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding((24 * density).toInt(), (12 * density).toInt(), (24 * density).toInt(), (12 * density).toInt())
             setOnClickListener {
                 recentsActive = false
                 shieldShownAt = 0L
@@ -528,46 +667,47 @@ class ApplockAccessibilityService : AccessibilityService() {
             }
         }
 
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            val pad = (26 * density).toInt()
-            setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EB0B101B"))
-                cornerRadius = 26f * density
-                setStroke((1.5f * density).toInt(), Color.parseColor("#6673BDFF"))
-            }
-            addView(badge)
-            addView(title)
-            addView(sub)
-            addView(homeBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (18 * density).toInt() })
-        }
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#E805070B"))
-            val pad = (24 * density).toInt()
+            val pad = (32 * density).toInt()
             setPadding(pad, pad, pad, pad)
-            addView(card, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+            // Fully opaque: nothing of the Recents screen may show through.
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FF0E1626"), Color.parseColor("#FF05070B"))
+            )
+            addView(icon)
+            addView(title)
+            addView(sub)
+            addView(unlockBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
+            ).apply { topMargin = (28 * density).toInt() })
+            addView(homeBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * density).toInt() })
         }
 
+        // Cover the whole physical screen, including status bar, navigation bar and cutout.
+        val size = realScreenSize()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            size?.first ?: WindowManager.LayoutParams.MATCH_PARENT,
+            size?.second ?: WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         try {
             root.alpha = 0f
@@ -580,7 +720,7 @@ class ApplockAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Fades the shield out, then removes it. Removal never depends on the animation finishing. */
+    /** Fades the cover out, then removes it. Removal never depends on the animation finishing. */
     private fun hideRecentsShield() {
         mainHandler.post {
             val view = recentsShieldView ?: return@post

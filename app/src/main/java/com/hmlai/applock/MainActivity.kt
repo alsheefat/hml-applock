@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appsCountText: TextView
     private lateinit var emptyAppsText: TextView
     private lateinit var searchAppsInput: EditText
+    private lateinit var permBanner: TextView
     private lateinit var recycler: RecyclerView
 
     private val allApps = mutableListOf<AppRow>()
@@ -109,6 +110,9 @@ class MainActivity : AppCompatActivity() {
         appsCountText = header.findViewById(R.id.appsCountText)
         emptyAppsText = header.findViewById(R.id.emptyAppsText)
         searchAppsInput = header.findViewById(R.id.searchAppsInput)
+        permBanner = header.findViewById(R.id.permBanner)
+        Fx.pressable(permBanner)
+        permBanner.setOnClickListener { guide.start() }
 
         recycler.adapter = ConcatAdapter(HeaderAdapter(header), appAdapter)
         recycler.setItemViewCacheSize(10)
@@ -218,6 +222,7 @@ class MainActivity : AppCompatActivity() {
         })
         refreshMethodRows()
         refreshAppsCount()
+        permBanner.visibility = if (guide.hasEssentialMissing()) View.VISIBLE else View.GONE
     }
 
     private fun refreshAppsCount() {
