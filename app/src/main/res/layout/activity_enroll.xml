@@ -27,157 +27,165 @@
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
 
-    <FrameLayout
+    <!-- Scrolls on small phones so the pattern grid / camera frame are never cut off -->
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="20dp"
         android:layout_weight="1"
         android:background="@drawable/glass_card"
-        android:padding="20dp">
+        android:fillViewport="true"
+        android:padding="20dp"
+        android:scrollbars="none">
 
-        <!-- PIN / Password Text Enroll -->
-        <LinearLayout
-            android:id="@+id/enrollTextPanel"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:layout_height="wrap_content">
 
-            <EditText
-                android:id="@+id/enrollField1"
+            <!-- PIN / Password Text Enroll -->
+            <LinearLayout
+                android:id="@+id/enrollTextPanel"
                 android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:background="@drawable/glass_input"
-                android:hint="Enter code"
-                android:paddingHorizontal="18dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
-                android:textSize="16sp" />
-
-            <EditText
-                android:id="@+id/enrollField2"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/glass_input"
-                android:hint="Confirm code"
-                android:paddingHorizontal="18dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
-                android:textSize="16sp" />
-
-            <TextView
-                android:id="@+id/btnSaveTextLock"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="18dp"
-                android:background="@drawable/glass_chip_selected"
+                android:layout_height="match_parent"
                 android:gravity="center"
-                android:text="Save Lock"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:visibility="gone">
 
-        <!-- Pattern Enroll -->
-        <LinearLayout
-            android:id="@+id/enrollPatternPanel"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <com.hmlai.applock.PatternLockView
-                android:id="@+id/enrollPatternView"
-                android:layout_width="270dp"
-                android:layout_height="270dp" />
-
-            <TextView
-                android:id="@+id/enrollPatternPrompt"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Draw at least 4 dots"
-                android:textColor="@color/accent_cyan"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <!-- Face / Eye Camera Enroll -->
-        <LinearLayout
-            android:id="@+id/enrollCameraPanel"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <FrameLayout
-                android:layout_width="230dp"
-                android:layout_height="280dp"
-                android:background="@drawable/glass_card_glow"
-                android:padding="4dp">
-
-                <TextureView
-                    android:id="@+id/enrollCameraPreview"
+                <EditText
+                    android:id="@+id/enrollField1"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
-            </FrameLayout>
+                    android:layout_height="54dp"
+                    android:background="@drawable/glass_input"
+                    android:hint="Enter code"
+                    android:paddingHorizontal="18dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_muted"
+                    android:textSize="16sp" />
 
-            <TextView
-                android:id="@+id/enrollCameraStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                <EditText
+                    android:id="@+id/enrollField2"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/glass_input"
+                    android:hint="Confirm code"
+                    android:paddingHorizontal="18dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_muted"
+                    android:textSize="16sp" />
+
+                <TextView
+                    android:id="@+id/btnSaveTextLock"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="18dp"
+                    android:background="@drawable/glass_chip_selected"
+                    android:gravity="center"
+                    android:text="Save Lock"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Pattern Enroll -->
+            <LinearLayout
+                android:id="@+id/enrollPatternPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
                 android:gravity="center"
-                android:text="Initializing camera…"
-                android:textColor="@color/accent_cyan"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:visibility="gone">
 
-        <!-- Voice Enroll -->
-        <LinearLayout
-            android:id="@+id/enrollVoicePanel"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:visibility="gone">
+                <com.hmlai.applock.PatternLockView
+                    android:id="@+id/enrollPatternView"
+                    android:layout_width="270dp"
+                    android:layout_height="270dp" />
 
-            <ImageView
-                android:layout_width="110dp"
-                android:layout_height="110dp"
-                android:background="@drawable/glass_card_glow"
-                android:contentDescription="Voice enrollment"
-                android:padding="26dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_method_voice" />
+                <TextView
+                    android:id="@+id/enrollPatternPrompt"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Draw at least 4 dots"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
-            <TextView
-                android:id="@+id/enrollVoiceStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+            <!-- Face / Eye Camera Enroll -->
+            <LinearLayout
+                android:id="@+id/enrollCameraPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
                 android:gravity="center"
-                android:text="Tap Record and speak a short unique phrase (e.g., 'Open my vault')"
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <TextView
-                android:id="@+id/btnRecordVoiceEnroll"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:background="@drawable/glass_chip_selected"
-                android:paddingHorizontal="26dp"
-                android:paddingVertical="12dp"
-                android:text="Record Voice Sample"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </FrameLayout>
+                <FrameLayout
+                    android:layout_width="230dp"
+                    android:layout_height="280dp"
+                    android:background="@drawable/glass_card_glow"
+                    android:padding="4dp">
+
+                    <TextureView
+                        android:id="@+id/enrollCameraPreview"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/enrollCameraStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center"
+                    android:text="Initializing camera…"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- Voice Enroll -->
+            <LinearLayout
+                android:id="@+id/enrollVoicePanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="110dp"
+                    android:layout_height="110dp"
+                    android:background="@drawable/glass_card_glow"
+                    android:contentDescription="Voice enrollment"
+                    android:padding="26dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_method_voice" />
+
+                <TextView
+                    android:id="@+id/enrollVoiceStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center"
+                    android:text="Tap Record and speak a short unique phrase (e.g., 'Open my vault')"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/btnRecordVoiceEnroll"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:background="@drawable/glass_chip_selected"
+                    android:paddingHorizontal="26dp"
+                    android:paddingVertical="12dp"
+                    android:text="Record Voice Sample"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+    </ScrollView>
 
     <TextView
         android:id="@+id/btnCancelEnroll"

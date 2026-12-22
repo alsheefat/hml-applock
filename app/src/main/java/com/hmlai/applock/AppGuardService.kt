@@ -102,7 +102,7 @@ class AppGuardService : Service() {
             this,
             0,
             Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            Compat.immutableFlag()
         )
         val notif = NotificationCompat.Builder(this, channelId)
             .setContentTitle("HML Applock Active")

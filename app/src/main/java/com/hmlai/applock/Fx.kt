@@ -10,6 +10,10 @@ import android.view.animation.OvershootInterpolator
 /** Small shared animation helpers so every screen feels the same. */
 object Fx {
 
+    /** Set on low-RAM phones: keeps press/shake feedback but skips decorative entrances. */
+    @Volatile
+    var lite = false
+
     /** Press-down squish with a soft bounce back. Clicks still go through normally. */
     @SuppressLint("ClickableViewAccessibility")
     fun pressable(view: View) {
@@ -28,6 +32,11 @@ object Fx {
 
     /** Fade + slide up entrance. */
     fun enter(view: View, delayMs: Long = 0L, dyDp: Float = 18f) {
+        if (lite) {
+            view.alpha = 1f
+            view.translationY = 0f
+            return
+        }
         val dy = dyDp * view.resources.displayMetrics.density
         view.alpha = 0f
         view.translationY = dy

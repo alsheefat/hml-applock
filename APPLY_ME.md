@@ -1,20 +1,20 @@
-# HML Applock fix pack v4 (tar.gz)
+# HML Applock "ult" pack (v5)
 
 From Termux, inside your cloned repo:
 
     cd ~/hml-applock
-    tar -xzf ~/storage/downloads/hml-applock-fix.tar.gz
+    tar -xzf ~/storage/downloads/ult.tar.gz
     git add -A
-    git commit -m "Fix pack v4: recents unlock cover, restricted settings flow, layout"
+    git commit -m "ult: install on older Nokia phones, working updater, small-screen layouts"
     git push origin main
 
 Install the APK from GitHub -> Releases -> hml-applock.apk (not "Source code (zip)").
+If installing over an older build fails with a conflict, uninstall HML Applock once first.
 
-## v4 changes
-1. Recents: fully opaque full-screen cover ("Recents Locked") + the unlock screen opens like a locked app.
-   After unlocking, Recents reopens uncovered.
-2. Recents is only covered when a locked app is really in it (card text + usage events).
-3. Permission flow starts with "Allow restricted settings" (Android 13+), with Try Accessibility / Open App info buttons.
-4. Unfinished permissions are asked again on every launch and every time you return from a settings screen;
-   a "Setup incomplete" banner on the main screen restarts the flow.
-5. Main screen layout reworked (top bar, status card, section titles, cleaner rows).
+## What is new
+- minSdk 26 -> 21: installs on Android 5.0+ (older Nokia phones).
+- Old-Android safety: overlay permission, PendingIntent flags, low-RAM mode (lighter animations).
+- Layout attributes that need Android 8 are rewritten at build time (Gradle task compatLayouts).
+- In-app updater fixed: the system "Install" confirmation was never shown; failures now show the real reason.
+- Lock screen + enroll screen fit small phones (keypad / pattern / camera shrink or scroll).
+- Includes everything from earlier packs (recents cover + unlock, restricted-settings flow, crash screen, layout).

@@ -1,6 +1,7 @@
 package com.hmlai.applock
 
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.Bundle
@@ -22,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.IntentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DiffUtil
@@ -155,8 +157,43 @@ class MainActivity : AppCompatActivity() {
         }
 
         recycler.post { showCrashDialogIfAny() }
+        handleInstallStatus(intent)
 
         AppGuardService.ensureRunning(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleInstallStatus(intent)
+    }
+
+    /**
+     * PackageInstaller answers an in-app update here. Without this the user never saw the
+     * "Install" confirmation, so updates silently never installed.
+     */
+    private fun handleInstallStatus(i: Intent) {
+        val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)
+        if (status == Int.MIN_VALUE) return
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = IntentCompat.getParcelableExtra(i, Intent.EXTRA_INTENT, Intent::class.java)
+                if (confirm != null) {
+                    try { startActivity(confirm) } catch (_: Exception) {}
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> Unit
+            else -> {
+                val message = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Update not installed")
+                    .setMessage(UpdateManager.explainInstallFailure(status, message))
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+        // Consume it so rotating / resuming does not show the same result again.
+        i.removeExtra(PackageInstaller.EXTRA_STATUS)
     }
 
     private fun showCrashDialogIfAny() {

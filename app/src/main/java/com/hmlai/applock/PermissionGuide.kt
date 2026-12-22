@@ -123,7 +123,7 @@ class PermissionGuide(
     fun summary(): String = buildString {
         append("Accessibility: ").append(onOff(ApplockAccessibilityService.isEnabledInSettings(activity)))
         append("   Usage: ").append(onOff(hasUsageAccess()))
-        append("   Overlay: ").append(onOff(Settings.canDrawOverlays(activity)))
+        append("   Overlay: ").append(onOff(Compat.canDrawOverlays(activity)))
         append('\n')
         append("Device admin: ").append(onOff(isDeviceAdminActive()))
         append("   Notifications: ").append(onOff(hasNotificationPermission()))
@@ -260,7 +260,7 @@ class PermissionGuide(
             reason = "Shows the lock screen on top of the protected app.\n\n" +
                 "Turn it on for HML Applock, then come back here.",
             positive = "Open settings",
-            isGranted = { Settings.canDrawOverlays(activity) },
+            isGranted = { Compat.canDrawOverlays(activity) },
             open = {
                 activity.startActivity(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}"))

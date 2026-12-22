@@ -88,7 +88,9 @@ object UpdateUi {
         UpdateManager.downloadAndInstall(activity, info) { status ->
             if (activity.isFinishing) return@downloadAndInstall
             progress.setMessage(status)
-            if (status.startsWith("Update failed") || status.startsWith("Allow")) {
+            if (status.startsWith("Update failed") || status.startsWith("Allow") ||
+                status.startsWith("Installing")
+            ) {
                 progress.dismiss()
             }
         }

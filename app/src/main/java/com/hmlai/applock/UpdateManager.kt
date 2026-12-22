@@ -113,11 +113,14 @@ object UpdateManager {
                         apkFile.inputStream().use { input -> input.copyTo(out) }
                         session.fsync(out)
                     }
+                    // The installer answers on this intent: MainActivity shows the confirmation
+                    // screen it asks for, or the reason when the install is refused.
                     val pi = PendingIntent.getActivity(
                         context,
                         sessionId,
-                        Intent(context, MainActivity::class.java),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                        Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_UPDATE_CURRENT or Compat.mutableFlag()
                     )
                     session.commit(pi.intentSender)
                 }
@@ -126,5 +129,26 @@ object UpdateManager {
                 main.post { onStatus("Update failed: ${e.message}") }
             }
         }.start()
+    }
+
+    /** Plain-language explanation for an installer failure code. */
+    fun explainInstallFailure(status: Int, message: String?): String {
+        val detail = message?.takeIf { it.isNotBlank() }?.let { "\n\nAndroid says: $it" }.orEmpty()
+        val why = when (status) {
+            PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                "The installed HML Applock was signed with a different key. Uninstall it once, then install the new APK."
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                "This APK is not compatible with this phone (Android version or CPU)."
+            PackageInstaller.STATUS_FAILURE_BLOCKED ->
+                "Android or a security app (for example Play Protect) blocked the install."
+            PackageInstaller.STATUS_FAILURE_INVALID ->
+                "The downloaded APK is damaged or invalid. Try the update again."
+            PackageInstaller.STATUS_FAILURE_STORAGE ->
+                "There is not enough free storage to install the update."
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                "The install was cancelled."
+            else -> "The update could not be installed."
+        }
+        return why + detail
     }
 }

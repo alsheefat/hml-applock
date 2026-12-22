@@ -137,7 +137,49 @@ class LockScreenActivity : AppCompatActivity() {
             return
         }
         playEntrance()
+        glassCard.post { adaptPanels() }
         switchToMethod(LockVault.getPrimaryMethod(this))
+    }
+
+    /**
+     * Small phones (e.g. 5" Nokia models) do not have room for a full-size keypad, pattern grid
+     * or camera frame, so the bottom row or top dots would be cut off. Fit them to the card.
+     */
+    private fun adaptPanels() {
+        val d = resources.displayMetrics.density
+        val availablePx = glassCard.height - glassCard.paddingTop - glassCard.paddingBottom
+        if (availablePx <= 0) return
+
+        // PIN keypad: four rows plus the dots row above it
+        val grid = findViewById<GridLayout>(R.id.pinKeypadGrid)
+        val margin = (5 * d).toInt()
+        val perRow = (availablePx - (14 + 20) * d) / 4f
+        val key = (perRow - 2 * margin).coerceIn(38 * d, 68 * d).toInt()
+        for (i in 0 until grid.childCount) {
+            val child = grid.getChildAt(i)
+            val lp = child.layoutParams as? GridLayout.LayoutParams ?: continue
+            lp.width = key
+            lp.height = key
+            lp.setMargins(margin, margin, margin, margin)
+            child.layoutParams = lp
+        }
+
+        // Pattern grid (square) below its hint line
+        val side = (availablePx - 34 * d).coerceIn(150 * d, 270 * d).toInt()
+        patternView.layoutParams = patternView.layoutParams.apply {
+            width = side
+            height = side
+        }
+
+        // Face / eye camera frame (portrait) above its hint line
+        val frame = cameraPreview.parent as? View
+        if (frame != null) {
+            val h = (availablePx - 56 * d).coerceIn(140 * d, 260 * d).toInt()
+            frame.layoutParams = frame.layoutParams.apply {
+                width = (h * 220f / 260f).toInt()
+                height = h
+            }
+        }
     }
 
     /**
