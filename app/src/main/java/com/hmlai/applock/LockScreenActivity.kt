@@ -3,12 +3,14 @@ package com.hmlai.applock
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
@@ -81,6 +83,13 @@ class LockScreenActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_lock_screen)
         LockVault.lockScreenVisible = true
+
+        // paddingHorizontal / paddingVertical in the layout only exist on Android 8+.
+        if (Build.VERSION.SDK_INT < 26) {
+            val d = resources.displayMetrics.density
+            findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                ?.setPadding((20 * d).toInt(), (36 * d).toInt(), (20 * d).toInt(), (36 * d).toInt())
+        }
 
         targetPkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_APP_LOCK

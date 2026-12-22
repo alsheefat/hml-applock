@@ -53,6 +53,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        updateStatusText.text = "Installed build ${BuildConfig.BUILD_NUMBER}. Updates arrive via GitHub Releases."
+
         makeLogoPickerScrollable()
         bindSwitchListeners()
         buildLogoPicker()

@@ -1,20 +1,20 @@
-# HML Applock "ult" pack (v5)
+# HML Applock stage 6 pack
 
 From Termux, inside your cloned repo:
 
     cd ~/hml-applock
-    tar -xzf ~/storage/downloads/ult.tar.gz
+    tar -xzf ~/storage/downloads/hml-applock-stage6.tar.gz
     git add -A
-    git commit -m "ult: install on older Nokia phones, working updater, small-screen layouts"
+    git commit -m "Stage 6: fix build, Android 7+ support, polish"
     git push origin main
 
 Install the APK from GitHub -> Releases -> hml-applock.apk (not "Source code (zip)").
-If installing over an older build fails with a conflict, uninstall HML Applock once first.
 
-## What is new
-- minSdk 26 -> 21: installs on Android 5.0+ (older Nokia phones).
-- Old-Android safety: overlay permission, PendingIntent flags, low-RAM mode (lighter animations).
-- Layout attributes that need Android 8 are rewritten at build time (Gradle task compatLayouts).
-- In-app updater fixed: the system "Install" confirmation was never shown; failures now show the real reason.
-- Lock screen + enroll screen fit small phones (keypad / pattern / camera shrink or scroll).
-- Includes everything from earlier packs (recents cover + unlock, restricted-settings flow, crash screen, layout).
+## Changes vs the "ult" pack
+- Removed the Gradle script that rewrote layouts during the build (the most likely cause of the build error).
+  The old-Android layout attributes are converted directly in the files instead.
+- minSdk 24 (Android 7.0+) instead of 21: keeps APK signing the same as the builds that worked.
+- Polish: locked apps show "Locked" in accent colour, haptic tick on toggle, build number in Settings,
+  lock screen padding on Android 7.
+
+If the build still fails: GitHub -> Actions -> the red run -> "build" -> "Build Debug APK" -> copy the red lines.

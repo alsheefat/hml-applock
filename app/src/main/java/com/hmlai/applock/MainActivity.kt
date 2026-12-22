@@ -23,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.recyclerview.widget.ConcatAdapter
@@ -448,6 +449,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onAppToggled(pkg: String, checked: Boolean) {
+        recycler.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
         val i = allApps.indexOfFirst { it.packageName == pkg }
         if (i >= 0) allApps[i] = allApps[i].copy(locked = checked)
         LockVault.setAppLocked(this, pkg, checked)
@@ -498,7 +500,13 @@ class MainActivity : AppCompatActivity() {
                 Fx.enter(holder.itemView, position * 28L, 14f)
             }
             holder.label.text = row.label
-            holder.pkg.text = row.packageName
+            holder.pkg.text = if (row.locked) "Locked" else row.packageName
+            holder.pkg.setTextColor(
+                ContextCompat.getColor(
+                    this@MainActivity,
+                    if (row.locked) R.color.accent_cyan else R.color.text_muted
+                )
+            )
             bindIcon(holder.icon, row.packageName)
             holder.toggle.setOnCheckedChangeListener(null)
             holder.toggle.isChecked = row.locked
